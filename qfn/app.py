@@ -10,6 +10,7 @@ footer   : live save indicator dot, word/task stats, opacity badge, Find, Copy, 
 
 from __future__ import annotations
 
+import math
 import queue
 import time
 import tkinter as tk
@@ -131,6 +132,7 @@ class QuickNotesApp(ctk.CTk):
         self._geom_tween: Optional[Tween] = None
         self._alpha_tween: Optional[Tween] = None
         self._glow_tween: Optional[Tween] = None
+        self._theme_tween: Optional[Tween] = None
         self._progress_tween: Optional[Tween] = None
         self._md_job: Optional[str] = None
         self._shade_job: Optional[str] = None
@@ -1280,20 +1282,108 @@ class QuickNotesApp(ctk.CTk):
 
     def set_theme(self, key: str) -> None:
         old_mode = theme_mode(self.theme_key)
+        old_colors = dict(COLORS)
         resolved = apply_theme(key)
+        new_colors = dict(COLORS)
         self.theme_key = resolved
         new_mode = theme_mode(resolved)
-        # Only call set_appearance_mode when switching dark <-> light to avoid CTk full-tree black flash
-        if new_mode != old_mode:
-            ctk.set_appearance_mode(new_mode)
+
         self.store.settings["theme"] = resolved
         self.store.touch()
-        self._refresh_all_themes()
+
+        if self._theme_tween is not None:
+            self._theme_tween.cancel()
+            self._theme_tween = None
+        if self._glow_tween is not None:
+            self._glow_tween.cancel()
+            self._glow_tween = None
+
         if self._tray is not None:
             self._tray.refresh_icon()
         self._toast.show(f"Theme: {theme_label(resolved)}", ms=1300)
 
-    def _refresh_all_themes(self) -> None:
+        # If all colors are identical, nothing to animate
+        if old_colors == new_colors:
+            self._refresh_all_themes()
+            return
+
+        mid_applied = {"done": False}
+        base_alpha = self._opacity
+        focused = self.focus_get() is not None
+
+        def apply_mid_controls() -> None:
+            if new_mode != old_mode:
+                ctk.set_appearance_mode(new_mode)
+            apply_immersive_dark_mode(self, new_mode == "dark")
+            self._refresh_all_themes(animate_glow=False)
+
+        def frame(t: float) -> None:
+            # Smoothly interpolate key visible surfaces at 60fps
+            bg = mix(old_colors["bg"], new_colors["bg"], t)
+            card = mix(old_colors["surface_card"], new_colors["surface_card"], t)
+            surf = mix(old_colors["surface"], new_colors["surface"], t)
+            surf_h = mix(old_colors["surface_hover"], new_colors["surface_hover"], t)
+            acc = mix(old_colors["accent"], new_colors["accent"], t)
+            acc_soft = mix(old_colors["accent_soft"], new_colors["accent_soft"], t)
+            txt = mix(old_colors["text"], new_colors["text"], t)
+            txt_f = mix(old_colors["text_faint"], new_colors["text_faint"], t)
+            border = mix(old_colors["border"], new_colors["border"], t)
+
+            # Subtle 10% glass breath (never darkens/flashes, just melts smoothly)
+            breath = base_alpha * (1.0 - 0.10 * math.sin(math.pi * min(1.0, t)))
+            self._set_alpha(breath)
+
+            # Temporarily set blended palette only for _tabs/_theme_button paint, then restore new_colors
+            COLORS.update({
+                "bg": bg, "surface": surf, "surface_card": card,
+                "surface_hover": surf_h, "accent": acc, "accent_soft": acc_soft,
+                "text": txt, "text_faint": txt_f, "border": border,
+            })
+
+            try:
+                tk.Tk.configure(self, bg=bg)
+                for f in (
+                    self._header, self._controls, self._body,
+                    self._notes_view, self._tasks_view, self._note_bar,
+                    self._note_chips_frame, self._filter_bar,
+                    self._notes_footer, self._status_wrap,
+                    self._tasks_entry_row, self._tasks_footer,
+                ):
+                    f.configure(fg_color=bg)
+                inner = getattr(self._editor, "_textbox", None)
+                if inner is not None:
+                    inner.configure(bg=card, fg=txt, insertbackground=txt)
+                self._tabs.refresh_theme()
+                self._theme_button.refresh_theme(bg=bg, fg=acc, active_fg=acc)
+                self._hairline_wrap.configure(fg_color=border)
+                self._progress_fill.configure(fg_color=acc)
+                self._collapsed_badge.configure(bg=bg, fg=txt_f)
+
+                target_edge = acc if focused else (acc_soft if self.pinned else border)
+                self._glow_color = target_edge
+                for edge in self._edges:
+                    edge.configure(bg=target_edge)
+            except tk.TclError:
+                pass
+            finally:
+                COLORS.update(new_colors)
+
+            if not mid_applied["done"] and t >= 0.45:
+                mid_applied["done"] = True
+                apply_mid_controls()
+
+        def done() -> None:
+            self._theme_tween = None
+            COLORS.update(new_colors)
+            self._set_alpha(base_alpha)
+            if not mid_applied["done"]:
+                apply_mid_controls()
+            else:
+                self._refresh_all_themes(animate_glow=False)
+
+        self._theme_tween = Tween(self, 280, frame, done, ease=ease_out_quart)
+
+    def _refresh_all_themes(self, animate_glow: bool = True) -> None:
         self.configure(fg_color=COLORS["bg"])
         for frame in (
             self._header, self._controls, self._body,
@@ -1371,7 +1461,13 @@ class QuickNotesApp(ctk.CTk):
 
         target_glow = COLORS["accent"] if self.focus_get() is not None else self._resting_glow()
         apply_immersive_dark_mode(self, theme_mode(self.theme_key) == "dark")
-        self._animate_glow(target_glow, duration=320)
+        if animate_glow:
+            self._animate_glow(target_glow, duration=320)
+        else:
+            self._glow_color = target_glow
+            for edge in self._edges:
+                edge.configure(bg=target_glow)
+            apply_dwm_border_color(self, target_glow)
 
     def step_font_size(self, delta: int) -> None:
         self.set_font_size(self._font_size + delta)
@@ -1873,6 +1969,7 @@ class QuickNotesApp(ctk.CTk):
             self._geom_tween,
             self._alpha_tween,
             self._glow_tween,
+            self._theme_tween,
             self._progress_tween,
             self._type_glow_tween,
         ):
