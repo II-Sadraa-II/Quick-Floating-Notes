@@ -168,7 +168,9 @@ class TestMarkdownHelpers(unittest.TestCase):
 
 
 class TestAppSmoke(unittest.TestCase):
-    def test_app_boots_and_exercises_ui(self) -> None:
+    def test_app_boots_and_exercises_ui_and_animations(self) -> None:
+        import time
+
         with tempfile.TemporaryDirectory() as tmp:
             temp_store_path = Path(tmp) / "notes_data.json"
             with mock.patch("qfn.config.data_file", return_value=temp_store_path), \
@@ -178,10 +180,15 @@ class TestAppSmoke(unittest.TestCase):
                 from qfn.app import QuickNotesApp
 
                 app = QuickNotesApp()
-                app.withdraw()  # keep test unobtrusive
+                app.withdraw()
                 app.update_idletasks()
 
-                app.create_new_note()
+                # Create multiple notes (tests overflow +N pill on Compact)
+                app.set_size("compact", animate=False)
+                for _ in range(4):
+                    app.create_new_note()
+                self.assertEqual(len(app.store.note_pages), 5)
+
                 app._editor.insert("1.0", "# Hello\n- [ ] Test item\nhttps://github.com")
                 app._on_notes_changed()
                 app.open_search()
@@ -189,9 +196,13 @@ class TestAppSmoke(unittest.TestCase):
                 app._on_search_query("Hello", 0)
                 app.close_search()
 
+                # Switch to tasks and complete a task to trigger progress + celebration glow
                 app._select_tab("tasks")
                 app._task_entry.insert(0, "! Priority task")
                 app._on_task_add()
+                task_id = app.store.tasks[0]["id"]
+                app.store.set_task_done(task_id, True)
+                app._refresh_task_status()
                 app._set_task_filter("active")
 
                 for theme in ("tokyo", "catppuccin", "paper", "violet"):
@@ -199,7 +210,14 @@ class TestAppSmoke(unittest.TestCase):
 
                 app.toggle_theme_studio()
                 self.assertTrue(app._theme_studio.is_open)
+                # Pump a few animation ticks
+                for _ in range(5):
+                    app.update()
+                    time.sleep(0.02)
                 app._theme_studio.hide()
+                for _ in range(10):
+                    app.update()
+                    time.sleep(0.02)
 
                 app.toggle_palette()
                 self.assertTrue(app._palette.is_open)
@@ -210,6 +228,7 @@ class TestAppSmoke(unittest.TestCase):
                 app.step_font_size(1)
                 app.toggle_mono_mode()
                 app.toggle_markdown_hl()
+                app.update()
                 app.quit_app()
 
                 self.assertTrue(temp_store_path.exists())

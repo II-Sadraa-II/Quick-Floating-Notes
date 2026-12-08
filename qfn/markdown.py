@@ -350,9 +350,11 @@ class MarkdownEditorHelper:
             return None
         prefix, clear_line = next_list_continuation(line_text)
         if clear_line:
+            self._text.edit_separator()
             self._text.delete(f"{line_no}.0", f"{line_no}.end")
             return "break"
         if prefix is not None:
+            self._text.edit_separator()
             self._text.insert("insert", f"\n{prefix}")
             self._text.see("insert")
             return "break"
@@ -363,6 +365,7 @@ class MarkdownEditorHelper:
         if self._text is None:
             return "break"
         right = left if right is None else right
+        self._text.edit_separator()
         try:
             sel_start = self._text.index("sel.first")
             sel_end = self._text.index("sel.last")
@@ -392,6 +395,7 @@ class MarkdownEditorHelper:
     def toggle_checkbox(self) -> str:
         if self._text is None:
             return "break"
+        self._text.edit_separator()
         line_no = self._text.index("insert").split(".")[0]
         line_text = self._text.get(f"{line_no}.0", f"{line_no}.end")
         updated = toggle_line_checkbox(line_text)

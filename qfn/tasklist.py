@@ -38,6 +38,7 @@ class TaskRow(ctk.CTkFrame):
         *,
         font_size: int = 13,
         animate_in: bool = True,
+        highlight_new: bool = False,
     ) -> None:
         card_bg = COLORS.get("surface_card", COLORS["surface"])
         super().__init__(
@@ -45,7 +46,7 @@ class TaskRow(ctk.CTkFrame):
             fg_color=card_bg,
             corner_radius=10,
             border_width=1,
-            border_color=COLORS["border"],
+            border_color=COLORS["accent"] if highlight_new else COLORS["border"],
         )
         self.task = task
         self.store = store
@@ -53,7 +54,9 @@ class TaskRow(ctk.CTkFrame):
         self._on_deleted = on_deleted
         self._font_size = font_size
         self._card_bg = card_bg
+        self._hovered = False
         self._colour_tween: Optional[Tween] = None
+        self._border_tween: Optional[Tween] = None
         self._edit_entry: Optional[ctk.CTkEntry] = None
         self.grid_columnconfigure(2, weight=1)
 
@@ -123,14 +126,56 @@ class TaskRow(ctk.CTkFrame):
         )
         self.delete_button.grid(row=0, column=4, sticky="ne", padx=(0, 6), pady=(6, 0))
 
-        for w in (self, self.label):
-            w.bind("<Enter>", lambda _e: self._set_hover(True), add="+")
-            w.bind("<Leave>", lambda _e: self._set_hover(False), add="+")
+        for w in (self, self._prio_bar, self.checkbox, self.label, self.star_button, self.delete_button):
+            w.bind("<Enter>", self._on_pointer_enter, add="+")
+            w.bind("<Leave>", self._on_pointer_leave, add="+")
 
         if animate_in:
             self.after(10, lambda: self._animate_color(self._target_color, self.FADE_MS))
+        if highlight_new:
+            self.after(40, self._pulse_new_border)
+
+    def _pulse_new_border(self) -> None:
+        start_c = COLORS["accent"]
+        end_c = COLORS["border"]
+
+        def frame(t: float) -> None:
+            try:
+                self.configure(border_color=mix(start_c, end_c, t))
+            except tk.TclError:
+                pass
+
+        try:
+            self._border_tween = Tween(self, 520, frame, ease=ease_out_cubic)
+        except tk.TclError:
+            pass
+
+    def _on_pointer_enter(self, _event=None) -> None:
+        if not self._hovered:
+            self._set_hover(True)
+
+    def _on_pointer_leave(self, _event=None) -> None:
+        # Delay slightly and verify cursor actually left the card's bounding box
+        # so moving across child widgets never flickers hover off.
+        try:
+            self.after(15, self._check_pointer_left)
+        except tk.TclError:
+            pass
+
+    def _check_pointer_left(self) -> None:
+        try:
+            if not self.winfo_exists():
+                return
+            px, py = self.winfo_pointerxy()
+            rx, ry = self.winfo_rootx(), self.winfo_rooty()
+            inside = (rx <= px < rx + self.winfo_width()) and (ry <= py < ry + self.winfo_height())
+            if not inside and self._hovered:
+                self._set_hover(False)
+        except tk.TclError:
+            pass
 
     def _set_hover(self, hovered: bool) -> None:
+        self._hovered = hovered
         bg = COLORS["surface"] if hovered else COLORS.get("surface_card", COLORS["surface"])
         if bg == self._card_bg:
             return
@@ -151,6 +196,7 @@ class TaskRow(ctk.CTkFrame):
         priority = int(self.task.get("priority", 0)) > 0
         card_bg = COLORS.get("surface_card", COLORS["surface"])
         self._card_bg = card_bg
+        self._hovered = False
         self._target_color = COLORS["text_faint"] if done else COLORS["text"]
         self._color = self._target_color
 
@@ -253,9 +299,9 @@ class TaskRow(ctk.CTkFrame):
         entry.bind("<FocusOut>", lambda _e: self._commit_edit())
         self._edit_entry = entry
 
-    def _commit_edit(self) -> None:
+    def _commit_edit(self) -> str:
         if self._edit_entry is None:
-            return
+            return "break"
         entry = self._edit_entry
         self._edit_entry = None
         new_text = entry.get().strip()
@@ -268,10 +314,11 @@ class TaskRow(ctk.CTkFrame):
             self.label.configure(text=new_text)
             self._on_changed()
         self.label.grid()
+        return "break"
 
-    def _cancel_edit(self) -> None:
+    def _cancel_edit(self) -> str:
         if self._edit_entry is None:
-            return
+            return "break"
         entry = self._edit_entry
         self._edit_entry = None
         try:
@@ -279,6 +326,7 @@ class TaskRow(ctk.CTkFrame):
         except tk.TclError:
             pass
         self.label.grid()
+        return "break"
 
     def _delete(self) -> None:
         self.store.delete_task(str(self.task.get("id")))
@@ -311,6 +359,7 @@ class TaskList(ctk.CTkScrollableFrame):
         self._filter = store.settings.get("task_filter", "all")
         self._search = ""
         self._on_change = on_change or (lambda: None)
+        self._rebuild_job: Optional[str] = None
         self.rebuild(animate=True)
 
     def refresh_theme(self, font_size: Optional[int] = None) -> None:
@@ -359,7 +408,14 @@ class TaskList(ctk.CTkScrollableFrame):
             result.append(t)
         return result
 
-    def rebuild(self, animate: bool = False) -> None:
+    def rebuild(self, animate: bool = False, newest_id: Optional[str] = None) -> None:
+        if self._rebuild_job is not None:
+            try:
+                self.after_cancel(self._rebuild_job)
+            except Exception:
+                pass
+            self._rebuild_job = None
+
         for child in self.winfo_children():
             child.destroy()
 
@@ -384,6 +440,7 @@ class TaskList(ctk.CTkScrollableFrame):
             hint.pack(anchor="w", padx=12, pady=16)
         else:
             for task in tasks:
+                is_new = newest_id is not None and task.get("id") == newest_id
                 row = TaskRow(
                     self,
                     task,
@@ -392,6 +449,7 @@ class TaskList(ctk.CTkScrollableFrame):
                     self._row_deleted,
                     font_size=self._font_size,
                     animate_in=animate,
+                    highlight_new=is_new,
                 )
                 row.pack(fill="x", padx=4, pady=3)
         self._on_change()
@@ -408,16 +466,27 @@ class TaskList(ctk.CTkScrollableFrame):
     def _row_changed(self) -> None:
         self._on_change()
         if self._filter != "all":
-            self.after(220, lambda: self.rebuild(animate=False))
+            if self._rebuild_job is not None:
+                try:
+                    self.after_cancel(self._rebuild_job)
+                except Exception:
+                    pass
+            self._rebuild_job = self.after(220, lambda: self.rebuild(animate=False))
 
     def _row_deleted(self) -> None:
         self._on_change()
-        self.after(10, lambda: self.rebuild(animate=False))
+        if self._rebuild_job is not None:
+            try:
+                self.after_cancel(self._rebuild_job)
+            except Exception:
+                pass
+        self._rebuild_job = self.after(15, lambda: self.rebuild(animate=False))
 
     def add(self, text: str) -> bool:
-        if self.store.add_task(text) is None:
+        task = self.store.add_task(text)
+        if task is None:
             return False
-        self.rebuild(animate=True)
+        self.rebuild(animate=False, newest_id=task["id"])
         return True
 
     def clear_completed(self) -> int:
