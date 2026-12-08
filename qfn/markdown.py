@@ -214,7 +214,7 @@ class MarkdownEditorHelper:
 
         self._text.configure(
             fg=COLORS["text"],
-            bg=COLORS["bg"],
+            bg=COLORS.get("surface_card", COLORS["bg"]),
             insertbackground=COLORS["text"],
             selectbackground=COLORS["accent_soft"],
             selectforeground=COLORS["text"],

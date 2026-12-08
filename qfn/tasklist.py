@@ -1,4 +1,4 @@
-"""The Tasks tab: fast capture, priorities, inline editing, filtering, and progress."""
+"""The Tasks tab: fast capture, elevated task cards, priorities, inline edit, and filters."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _task_font(done: bool, size: int = 13) -> ctk.CTkFont:
 
 
 class TaskRow(ctk.CTkFrame):
-    """One checklist line: priority star, checkbox, editable text, delete button."""
+    """One elevated checklist card: priority marker, checkbox, editable text, delete."""
 
     FADE_MS = 180
 
@@ -39,12 +39,20 @@ class TaskRow(ctk.CTkFrame):
         font_size: int = 13,
         animate_in: bool = True,
     ) -> None:
-        super().__init__(master, fg_color=COLORS["bg"], corner_radius=7)
+        card_bg = COLORS.get("surface_card", COLORS["surface"])
+        super().__init__(
+            master,
+            fg_color=card_bg,
+            corner_radius=10,
+            border_width=1,
+            border_color=COLORS["border"],
+        )
         self.task = task
         self.store = store
         self._on_changed = on_changed
         self._on_deleted = on_deleted
         self._font_size = font_size
+        self._card_bg = card_bg
         self._colour_tween: Optional[Tween] = None
         self._edit_entry: Optional[ctk.CTkEntry] = None
         self.grid_columnconfigure(2, weight=1)
@@ -53,20 +61,17 @@ class TaskRow(ctk.CTkFrame):
         priority = int(task.get("priority", 0)) > 0
         wrap = int(getattr(master, "_wrap", 210))
         self._target_color = COLORS["text_faint"] if done else COLORS["text"]
-        self._color = COLORS["bg"] if animate_in else self._target_color
+        self._color = card_bg if animate_in else self._target_color
 
-        self.star_button = IconButton(
+        # Subtle left accent pill for high-priority tasks
+        self._prio_bar = ctk.CTkFrame(
             self,
-            "star",
-            self._toggle_priority,
-            size=20,
-            bg=COLORS["bg"],
-            fg=COLORS["text_faint"],
-            active_fg=COLORS.get("warning", COLORS["accent"]),
-            active=priority,
-            tooltip="Toggle priority",
+            width=3,
+            height=18,
+            corner_radius=2,
+            fg_color=COLORS["warning"] if (priority and not done) else card_bg,
         )
-        self.star_button.grid(row=0, column=0, sticky="n", padx=(2, 2), pady=(3, 0))
+        self._prio_bar.grid(row=0, column=0, sticky="ns", padx=(5, 2), pady=6)
 
         self.var = tk.BooleanVar(value=done)
         self.checkbox = ctk.CTkCheckBox(
@@ -85,7 +90,7 @@ class TaskRow(ctk.CTkFrame):
             checkmark_color="#FFFFFF",
             command=self._toggle,
         )
-        self.checkbox.grid(row=0, column=1, sticky="n", padx=(2, 7), pady=(3, 0))
+        self.checkbox.grid(row=0, column=1, sticky="n", padx=(3, 8), pady=(8, 8))
 
         self.label = ctk.CTkLabel(
             self,
@@ -96,25 +101,63 @@ class TaskRow(ctk.CTkFrame):
             font=_task_font(done, self._font_size),
             text_color=self._color,
         )
-        self.label.grid(row=0, column=2, sticky="ew", pady=2)
+        self.label.grid(row=0, column=2, sticky="ew", pady=(7, 7))
         self.label.bind("<Double-Button-1>", self._start_edit)
 
+        self.star_button = IconButton(
+            self,
+            "star",
+            self._toggle_priority,
+            size=22,
+            bg=card_bg,
+            fg=COLORS["text_faint"],
+            active_fg=COLORS.get("warning", COLORS["accent"]),
+            active=priority,
+            tooltip="Toggle priority",
+        )
+        self.star_button.grid(row=0, column=3, sticky="ne", padx=(4, 2), pady=(6, 0))
+
         self.delete_button = IconButton(
-            self, "trash", self._delete, size=20, bg=COLORS["bg"],
+            self, "trash", self._delete, size=22, bg=card_bg,
             fg=COLORS["text_faint"], tooltip="Delete task",
         )
-        self.delete_button.grid(row=0, column=3, sticky="ne", padx=(4, 2), pady=(2, 0))
+        self.delete_button.grid(row=0, column=4, sticky="ne", padx=(0, 6), pady=(6, 0))
+
+        for w in (self, self.label):
+            w.bind("<Enter>", lambda _e: self._set_hover(True), add="+")
+            w.bind("<Leave>", lambda _e: self._set_hover(False), add="+")
 
         if animate_in:
             self.after(10, lambda: self._animate_color(self._target_color, self.FADE_MS))
+
+    def _set_hover(self, hovered: bool) -> None:
+        bg = COLORS["surface"] if hovered else COLORS.get("surface_card", COLORS["surface"])
+        if bg == self._card_bg:
+            return
+        self._card_bg = bg
+        try:
+            self.configure(fg_color=bg)
+            self.star_button.refresh_theme(bg=bg)
+            self.delete_button.refresh_theme(bg=bg)
+            if not (int(self.task.get("priority", 0)) > 0 and not self.task.get("done")):
+                self._prio_bar.configure(fg_color=bg)
+        except tk.TclError:
+            pass
 
     def refresh_theme(self, font_size: Optional[int] = None) -> None:
         if font_size is not None:
             self._font_size = font_size
         done = bool(self.task.get("done"))
+        priority = int(self.task.get("priority", 0)) > 0
+        card_bg = COLORS.get("surface_card", COLORS["surface"])
+        self._card_bg = card_bg
         self._target_color = COLORS["text_faint"] if done else COLORS["text"]
         self._color = self._target_color
-        self.configure(fg_color=COLORS["bg"])
+
+        self.configure(fg_color=card_bg, border_color=COLORS["border"])
+        self._prio_bar.configure(
+            fg_color=COLORS["warning"] if (priority and not done) else card_bg
+        )
         self.checkbox.configure(
             border_color=COLORS["text_faint"],
             fg_color=COLORS["accent"],
@@ -125,15 +168,15 @@ class TaskRow(ctk.CTkFrame):
             text_color=self._target_color,
         )
         self.star_button.refresh_theme(
-            bg=COLORS["bg"],
+            bg=card_bg,
             fg=COLORS["text_faint"],
             active_fg=COLORS.get("warning", COLORS["accent"]),
         )
-        self.delete_button.refresh_theme(bg=COLORS["bg"], fg=COLORS["text_faint"])
+        self.delete_button.refresh_theme(bg=card_bg, fg=COLORS["text_faint"])
 
     def set_wraplength(self, wrap: int) -> None:
         try:
-            self.label.configure(wraplength=max(110, int(wrap)))
+            self.label.configure(wraplength=max(105, int(wrap)))
         except tk.TclError:
             pass
 
@@ -168,6 +211,10 @@ class TaskRow(ctk.CTkFrame):
         done = bool(self.var.get())
         self.store.set_task_done(str(self.task.get("id")), done)
         self.task["done"] = done
+        priority = int(self.task.get("priority", 0)) > 0
+        self._prio_bar.configure(
+            fg_color=COLORS["warning"] if (priority and not done) else self._card_bg
+        )
         self.label.configure(font=_task_font(done, self._font_size))
         self._animate_color(COLORS["text_faint"] if done else COLORS["text"])
         self._on_changed()
@@ -177,6 +224,10 @@ class TaskRow(ctk.CTkFrame):
         if new_val is not None:
             self.task["priority"] = new_val
             self.star_button.set_active(new_val > 0)
+            done = bool(self.task.get("done"))
+            self._prio_bar.configure(
+                fg_color=COLORS["warning"] if (new_val > 0 and not done) else self._card_bg
+            )
             self._on_changed()
 
     def _start_edit(self, _event=None) -> None:
@@ -185,16 +236,16 @@ class TaskRow(ctk.CTkFrame):
         self.label.grid_remove()
         entry = ctk.CTkEntry(
             self,
-            fg_color=COLORS["surface"],
+            fg_color=COLORS["bg"],
             border_color=COLORS["accent"],
             border_width=1,
-            corner_radius=6,
-            height=24,
+            corner_radius=7,
+            height=26,
             text_color=COLORS["text"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=self._font_size),
         )
         entry.insert(0, str(self.task.get("text", "")))
-        entry.grid(row=0, column=2, sticky="ew", pady=1)
+        entry.grid(row=0, column=2, sticky="ew", pady=4)
         entry.focus_set()
         entry.select_range(0, "end")
         entry.bind("<Return>", lambda _e: self._commit_edit())
@@ -292,8 +343,6 @@ class TaskList(ctk.CTkScrollableFrame):
 
     def _visible_tasks(self) -> List[Dict[str, Any]]:
         tasks = self.store.tasks
-        # Sort starred tasks lightly to the top of uncompleted items when viewing all/active,
-        # while preserving relative creation/manual order within each group.
         ordered = sorted(
             tasks,
             key=lambda t: (bool(t.get("done")), 0 if int(t.get("priority", 0)) > 0 else 1),
@@ -332,7 +381,7 @@ class TaskList(ctk.CTkScrollableFrame):
                 anchor="w",
                 font=ctk.CTkFont(family=FONT_FAMILY, size=12),
             )
-            hint.pack(anchor="w", padx=10, pady=14)
+            hint.pack(anchor="w", padx=12, pady=16)
         else:
             for task in tasks:
                 row = TaskRow(
@@ -344,12 +393,11 @@ class TaskList(ctk.CTkScrollableFrame):
                     font_size=self._font_size,
                     animate_in=animate,
                 )
-                row.pack(fill="x", padx=2, pady=1)
+                row.pack(fill="x", padx=4, pady=3)
         self._on_change()
 
     def set_wraplength(self, wrap: int) -> None:
-        """Fit the task text to the current window width."""
-        wrap = max(110, int(wrap))
+        wrap = max(105, int(wrap))
         if wrap == self._wrap:
             return
         self._wrap = wrap
@@ -367,7 +415,6 @@ class TaskList(ctk.CTkScrollableFrame):
         self.after(10, lambda: self.rebuild(animate=False))
 
     def add(self, text: str) -> bool:
-        """Add a task; returns True when something was actually added."""
         if self.store.add_task(text) is None:
             return False
         self.rebuild(animate=True)

@@ -2,10 +2,10 @@
 
 Structure
 ---------
-header   : tab switcher (Notes | Tasks), drag bar, opacity, palette, pin, size, collapse, close
-hairline : 1 px divider (turns into a 2 px progress bar on Tasks)
-body     : optional SearchBar + Notes view (multi-note bar + Markdown editor) or Tasks view
-footer   : auto-save status / task counts, Copy, Clear
+header   : segmented tab switcher (Notes | Tasks), drag bar, theme swatch, palette, pin, size, collapse, close
+hairline : 1 px divider (turns into a 2 px accent progress bar on Tasks)
+body     : optional SearchBar + Notes view (note tabs + elevated Markdown card) or Tasks view (elevated task cards)
+footer   : live save indicator dot, word/task stats, opacity badge, Find, Copy, Clear
 """
 
 from __future__ import annotations
@@ -40,15 +40,19 @@ from .config import (
     SNAP_THRESHOLD,
     apply_theme,
     data_dir,
+    resolve_ui_fonts,
     size_keys,
     size_presets,
     theme_keys,
     theme_label,
+    theme_mode,
 )
 from .markdown import MarkdownEditorHelper
 from .platform_utils import (
     apply_dwm_border_color,
+    apply_immersive_dark_mode,
     apply_rounded_corners,
+    enable_drop_shadow,
     get_monitor_work_area,
     get_virtual_screen_bounds,
     open_folder,
@@ -63,6 +67,7 @@ from .widgets import (
     ConfirmButton,
     IconButton,
     SearchBar,
+    ThemeStudio,
     Toast,
     attach_tooltip,
 )
@@ -81,7 +86,7 @@ class QuickNotesApp(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
 
-        ctk.set_appearance_mode("dark")
+        resolve_ui_fonts(self)
 
         # ---------------------------------------------------------- state
         self.store = Store(on_saved=self._on_state_saved)
@@ -89,6 +94,8 @@ class QuickNotesApp(ctk.CTk):
         settings = self.store.settings
 
         self.theme_key = apply_theme(str(settings.get("theme", DEFAULT_THEME)))
+        ctk.set_appearance_mode(theme_mode(self.theme_key))
+
         self.pinned = bool(settings.get("pinned", True))
         self.ghost_mode = False
         self._auto_shade = bool(settings.get("auto_shade", False))
@@ -127,7 +134,7 @@ class QuickNotesApp(ctk.CTk):
         self._md_job: Optional[str] = None
         self._shade_job: Optional[str] = None
         self._glow_color = COLORS["border"]
-        self._pill_x = 1.0
+        self._pill_x = 2.0
         self._search_open = False
         self._note_rename_entry: Optional[ctk.CTkEntry] = None
 
@@ -143,7 +150,7 @@ class QuickNotesApp(ctk.CTk):
 
         self.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
         self.after(30, self._start_services)
-        self.after(250, self._apply_win11_chrome)
+        self.after(200, self._apply_win11_chrome)
         self.after(800, self._show_pending_messages)
         self.after(30000, self._periodic_flush)
         self.after(60, self._intro)
@@ -156,6 +163,8 @@ class QuickNotesApp(ctk.CTk):
 
     def _apply_win11_chrome(self) -> None:
         apply_rounded_corners(self)
+        enable_drop_shadow(self)
+        apply_immersive_dark_mode(self, theme_mode(self.theme_key) == "dark")
         apply_dwm_border_color(self, self._glow_color)
 
     # ------------------------------------------------------------- window
@@ -176,39 +185,40 @@ class QuickNotesApp(ctk.CTk):
 
         # ---- header ----------------------------------------------------
         self._header = ctk.CTkFrame(self, fg_color=COLORS["bg"], corner_radius=0, height=44)
-        self._header.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 4))
+        self._header.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 2))
         self._header.grid_propagate(False)
         self._header.grid_columnconfigure(1, weight=1)
 
+        # Segmented pill container for Notes | Tasks
         self._tabs_wrap = ctk.CTkFrame(
-            self._header, fg_color=COLORS["bg"], corner_radius=0, width=104, height=28
+            self._header, fg_color=COLORS["surface"], corner_radius=9, width=112, height=30
         )
-        self._tabs_wrap.grid(row=0, column=0, sticky="w", pady=8)
+        self._tabs_wrap.grid(row=0, column=0, sticky="w", pady=7)
         self._tabs_wrap.grid_propagate(False)
 
         self._tab_pill = ctk.CTkFrame(
-            self._tabs_wrap, fg_color=COLORS["surface"], corner_radius=8, width=50, height=26
+            self._tabs_wrap, fg_color=COLORS["surface_hover"], corner_radius=7, width=52, height=26
         )
-        self._tab_pill.place(x=1, y=1)
+        self._tab_pill.place(x=2, y=2)
 
         self._tab_buttons: Dict[str, ctk.CTkButton] = {}
         for index, (key, label) in enumerate((("notes", "Notes"), ("tasks", "Tasks"))):
             button = ctk.CTkButton(
                 self._tabs_wrap,
                 text=label,
-                width=50,
+                width=52,
                 height=26,
-                corner_radius=8,
+                corner_radius=7,
                 fg_color="transparent",
                 hover_color=COLORS["surface_hover"],
                 text_color=COLORS["text_faint"],
                 font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
                 command=lambda k=key: self._select_tab(k),
             )
-            button.place(x=1 + index * 52, y=1)
+            button.place(x=2 + index * 56, y=2)
             self._tab_buttons[key] = button
 
-        # Collapsed summary pill shown only while rolled up to header bar
+        # Collapsed summary pill shown only while rolled up
         self._collapsed_badge = ctk.CTkLabel(
             self._header,
             text="",
@@ -218,51 +228,46 @@ class QuickNotesApp(ctk.CTk):
         )
 
         self._controls = ctk.CTkFrame(self._header, fg_color=COLORS["bg"], corner_radius=0)
-        self._controls.grid(row=0, column=2, sticky="e", pady=8)
+        self._controls.grid(row=0, column=2, sticky="e", pady=7)
 
-        self._opacity_slider = ctk.CTkSlider(
+        self._theme_button = IconButton(
             self._controls,
-            from_=MIN_OPACITY,
-            to=MAX_OPACITY,
-            width=38,
-            height=14,
-            border_width=3,
-            fg_color=COLORS["surface"],
-            progress_color=COLORS["text_faint"],
-            button_color=COLORS["text_muted"],
-            button_hover_color=COLORS["text"],
-            command=self._on_opacity_change,
+            "swatch",
+            self.toggle_theme_studio,
+            size=26,
+            bg=COLORS["bg"],
+            fg=COLORS["accent"],
+            active_fg=COLORS["accent"],
+            tooltip="Themes & Appearance (Ctrl+T)",
         )
-        self._opacity_slider.set(self._opacity)
-        self._opacity_slider.pack(side="left", padx=(0, 5))
-        attach_tooltip(self._opacity_slider, "Window opacity (45%–100%)")
+        self._theme_button.pack(side="left", padx=(0, 2))
 
         self._palette_button = IconButton(
-            self._controls, "command", self.toggle_palette, size=24, bg=COLORS["bg"],
+            self._controls, "command", self.toggle_palette, size=26, bg=COLORS["bg"],
             tooltip="Command palette (Ctrl+K)",
         )
         self._palette_button.pack(side="left", padx=(0, 2))
 
         self._pin_button = IconButton(
-            self._controls, "pin", self.toggle_pin, active=self.pinned, size=24, bg=COLORS["bg"],
+            self._controls, "pin", self.toggle_pin, active=self.pinned, size=26, bg=COLORS["bg"],
             tooltip="Always on top (Ctrl+Shift+P)",
         )
         self._pin_button.pack(side="left", padx=(0, 2))
 
         self._size_button = IconButton(
-            self._controls, "size", self.cycle_size, size=24, bg=COLORS["bg"],
+            self._controls, "size", self.cycle_size, size=26, bg=COLORS["bg"],
             tooltip="Cycle size preset",
         )
         self._size_button.pack(side="left", padx=(0, 2))
 
         self._minimize_button = IconButton(
-            self._controls, "minimize", self.toggle_collapse, size=24, bg=COLORS["bg"],
+            self._controls, "minimize", self.toggle_collapse, size=26, bg=COLORS["bg"],
             tooltip="Collapse to bar (double-click header)",
         )
         self._minimize_button.pack(side="left", padx=(0, 2))
 
         self._close_button = IconButton(
-            self._controls, "close", self.hide_to_tray, size=24, bg=COLORS["bg"],
+            self._controls, "close", self.hide_to_tray, size=26, bg=COLORS["bg"],
             tooltip="Hide to tray (Ctrl+Shift+N)",
         )
         self._close_button.pack(side="left")
@@ -271,7 +276,7 @@ class QuickNotesApp(ctk.CTk):
         self._hairline_wrap = ctk.CTkFrame(
             self, fg_color=COLORS["border"], corner_radius=0, height=2
         )
-        self._hairline_wrap.grid(row=1, column=0, sticky="ew", padx=12)
+        self._hairline_wrap.grid(row=1, column=0, sticky="ew", padx=14)
         self._hairline_wrap.grid_propagate(False)
         self._progress_fill = ctk.CTkFrame(
             self._hairline_wrap, fg_color=COLORS["accent"], corner_radius=0, height=2
@@ -293,6 +298,18 @@ class QuickNotesApp(ctk.CTk):
         self._tasks_view.grid(row=1, column=0, sticky="nsew")
 
         # Overlays & chrome
+        self._theme_studio = ThemeStudio(
+            self,
+            on_select_theme=self.set_theme,
+            on_opacity_change=self._on_opacity_change,
+            on_step_font=self.step_font_size,
+            on_toggle_mono=self.toggle_mono_mode,
+            on_toggle_md=self.toggle_markdown_hl,
+            on_toggle_ghost=self.toggle_ghost_mode,
+            on_toggle_shade=self.toggle_auto_shade,
+            state_provider=self._studio_state,
+            on_dismiss=self._focus_active_input,
+        )
         self._palette = CommandPalette(
             self, items_provider=self._build_commands, on_dismiss=self._focus_active_input
         )
@@ -300,8 +317,7 @@ class QuickNotesApp(ctk.CTk):
         self._build_resize_grip()
         self._build_glow()
 
-        # Header drag & double-click shade
-        for widget in (self._header, self._tabs_wrap, self._collapsed_badge):
+        for widget in (self._header, self._collapsed_badge):
             widget.bind("<Button-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._on_drag)
             widget.bind("<ButtonRelease-1>", self._end_drag)
@@ -318,7 +334,7 @@ class QuickNotesApp(ctk.CTk):
 
         # Multi-note switcher bar
         self._note_bar = ctk.CTkFrame(view, fg_color=COLORS["bg"], corner_radius=0, height=28)
-        self._note_bar.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
+        self._note_bar.grid(row=0, column=0, sticky="ew", padx=14, pady=(8, 2))
         self._note_bar.grid_propagate(False)
         self._note_bar.grid_columnconfigure(0, weight=1)
 
@@ -331,12 +347,14 @@ class QuickNotesApp(ctk.CTk):
         )
         self._add_note_btn.grid(row=0, column=1, padx=(4, 0))
 
+        # Elevated editor card
+        card_bg = COLORS.get("surface_card", COLORS["bg"])
         self._editor = ctk.CTkTextbox(
             view,
-            fg_color=COLORS["bg"],
+            fg_color=card_bg,
             border_color=COLORS["border"],
             border_width=1,
-            corner_radius=10,
+            corner_radius=12,
             text_color=COLORS["text"],
             font=ctk.CTkFont(
                 family=FONT_MONO if self._mono_mode else FONT_FAMILY,
@@ -346,7 +364,7 @@ class QuickNotesApp(ctk.CTk):
             scrollbar_button_color=COLORS["surface"],
             scrollbar_button_hover_color=COLORS["surface_hover"],
         )
-        self._editor.grid(row=1, column=0, sticky="nsew", padx=12, pady=(6, 6))
+        self._editor.grid(row=1, column=0, sticky="nsew", padx=14, pady=(4, 8))
         self._editor.insert("1.0", self.store.notes)
 
         self._md = MarkdownEditorHelper(self._editor)
@@ -366,37 +384,50 @@ class QuickNotesApp(ctk.CTk):
 
         self._placeholder = ctk.CTkLabel(
             self._editor,
-            text="Start typing…  (Markdown · Ctrl+K commands)",
+            text="Jot something down…  (Markdown · Ctrl+K)",
             text_color=COLORS["text_faint"],
-            fg_color=COLORS["bg"],
+            fg_color=card_bg,
             font=ctk.CTkFont(family=FONT_FAMILY, size=self._font_size),
         )
-        self._placeholder.place(x=14, y=9)
+        self._placeholder.place(x=18, y=12)
         self._placeholder.bind("<Button-1>", self._focus_editor)
         self._editor.bind("<FocusIn>", lambda _e: self._update_placeholder())
         self._editor.bind("<FocusOut>", lambda _e: self._update_placeholder())
         self._update_placeholder()
 
         footer = self._make_footer(view)
-        footer.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 10))
+        footer.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 11))
+
+        # Status dot + text + clickable opacity pill
+        status_wrap = ctk.CTkFrame(footer, fg_color=COLORS["bg"], corner_radius=0)
+        status_wrap.grid(row=0, column=0, sticky="w")
+
+        self._status_dot = ctk.CTkLabel(
+            status_wrap, text="●", text_color=COLORS["success"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=9),
+        )
+        self._status_dot.pack(side="left", padx=(0, 5))
 
         self._notes_status = ctk.CTkLabel(
-            footer, text="", anchor="w",
+            status_wrap, text="", anchor="w",
             text_color=COLORS["text_faint"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=11),
         )
-        self._notes_status.grid(row=0, column=0, sticky="w")
+        self._notes_status.pack(side="left")
+
+        self._opacity_pill_notes = self._make_opacity_pill(footer)
+        self._opacity_pill_notes.grid(row=0, column=1, padx=(0, 4))
 
         self._search_btn_notes = IconButton(
             footer, "search", self.open_search, size=24, bg=COLORS["bg"],
             tooltip="Find in note (Ctrl+F)",
         )
-        self._search_btn_notes.grid(row=0, column=1, padx=(0, 4))
+        self._search_btn_notes.grid(row=0, column=2, padx=(0, 4))
 
         self._copy_button = self._make_footer_button(footer, "Copy", self.copy_current)
-        self._copy_button.grid(row=0, column=2, padx=(0, 6))
-        self._clear_button = ConfirmButton(footer, "Clear", self.clear_notes)
-        self._clear_button.grid(row=0, column=3)
+        self._copy_button.grid(row=0, column=3, padx=(0, 5))
+        self._clear_button = ConfirmButton(footer, "Clear", self.clear_notes, width=52)
+        self._clear_button.grid(row=0, column=4)
 
         self._rebuild_note_chips()
         self._refresh_notes_status()
@@ -409,40 +440,41 @@ class QuickNotesApp(ctk.CTk):
         view.grid_columnconfigure(0, weight=1)
 
         entry_row = ctk.CTkFrame(view, fg_color=COLORS["bg"], corner_radius=0)
-        entry_row.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 4))
+        entry_row.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 6))
         entry_row.grid_columnconfigure(0, weight=1)
 
+        card_bg = COLORS.get("surface_card", COLORS["bg"])
         self._task_entry = ctk.CTkEntry(
             entry_row,
-            placeholder_text="Add a task… ('! ' for priority)",
-            fg_color=COLORS["bg"],
+            placeholder_text="Add a task…  ('! ' for priority)",
+            fg_color=card_bg,
             border_color=COLORS["border"],
             border_width=1,
-            corner_radius=9,
-            height=30,
+            corner_radius=10,
+            height=34,
             text_color=COLORS["text"],
             placeholder_text_color=COLORS["text_faint"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=12),
         )
-        self._task_entry.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self._task_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
         self._task_entry.bind("<Return>", self._on_task_add)
 
         self._task_add_btn = IconButton(
-            entry_row, "plus", self._on_task_add, bg=COLORS["bg"], tooltip="Add task"
+            entry_row, "plus", self._on_task_add, size=28, bg=COLORS["bg"], tooltip="Add task"
         )
         self._task_add_btn.grid(row=0, column=1)
 
         # Filter pills: All | Active | Done
         self._filter_bar = ctk.CTkFrame(view, fg_color=COLORS["bg"], corner_radius=0, height=24)
-        self._filter_bar.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 4))
+        self._filter_bar.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 4))
         self._filter_buttons: Dict[str, ctk.CTkButton] = {}
-        for idx, (fkey, flabel) in enumerate((("all", "All"), ("active", "Active"), ("done", "Done"))):
+        for fkey, flabel in (("all", "All"), ("active", "Active"), ("done", "Done")):
             btn = ctk.CTkButton(
                 self._filter_bar,
                 text=flabel,
-                width=46,
-                height=20,
-                corner_radius=6,
+                width=48,
+                height=21,
+                corner_radius=7,
                 fg_color="transparent",
                 hover_color=COLORS["surface_hover"],
                 text_color=COLORS["text_faint"],
@@ -452,8 +484,9 @@ class QuickNotesApp(ctk.CTk):
             btn.pack(side="left", padx=(0, 4))
             self._filter_buttons[fkey] = btn
 
+        # Footer built before TaskList so TaskList initial rebuild can update _task_status
         footer = self._make_footer(view)
-        footer.grid(row=3, column=0, sticky="ew", padx=12, pady=(6, 10))
+        footer.grid(row=3, column=0, sticky="ew", padx=14, pady=(6, 11))
 
         self._task_status = ctk.CTkLabel(
             footer, text="", anchor="w",
@@ -462,18 +495,21 @@ class QuickNotesApp(ctk.CTk):
         )
         self._task_status.grid(row=0, column=0, sticky="w")
 
+        self._opacity_pill_tasks = self._make_opacity_pill(footer)
+        self._opacity_pill_tasks.grid(row=0, column=1, padx=(0, 4))
+
         self._search_btn_tasks = IconButton(
             footer, "search", self.open_search, size=24, bg=COLORS["bg"],
             tooltip="Filter tasks (Ctrl+F)",
         )
-        self._search_btn_tasks.grid(row=0, column=1, padx=(0, 4))
+        self._search_btn_tasks.grid(row=0, column=2, padx=(0, 4))
 
         self._task_copy_button = self._make_footer_button(footer, "Copy", self.copy_current)
-        self._task_copy_button.grid(row=0, column=2, padx=(0, 6))
+        self._task_copy_button.grid(row=0, column=3, padx=(0, 5))
         self._clear_done_button = ConfirmButton(
             footer, "Clear done", self.clear_completed, width=72
         )
-        self._clear_done_button.grid(row=0, column=3)
+        self._clear_done_button.grid(row=0, column=4)
 
         self._task_list = TaskList(
             view,
@@ -482,13 +518,34 @@ class QuickNotesApp(ctk.CTk):
             wraplength=self._task_wraplength(),
             font_size=self._font_size,
         )
-        self._task_list.grid(row=2, column=0, sticky="nsew", padx=8)
+        self._task_list.grid(row=2, column=0, sticky="nsew", padx=10)
 
         self._refresh_filter_buttons()
         self._refresh_task_status()
         return view
 
     # ------------------------------------------------------ small builders
+    def _make_opacity_pill(self, parent: tk.Misc) -> ctk.CTkButton:
+        btn = ctk.CTkButton(
+            parent,
+            text=f"{round(self._opacity * 100)}%",
+            width=36,
+            height=22,
+            corner_radius=6,
+            fg_color="transparent",
+            hover_color=COLORS["surface"],
+            text_color=COLORS["text_faint"],
+            font=ctk.CTkFont(family=FONT_MONO, size=10),
+            command=self.toggle_theme_studio,
+        )
+        btn.bind("<MouseWheel>", self._on_opacity_wheel)
+        attach_tooltip(btn, "Scroll to adjust opacity · Click for Appearance")
+        return btn
+
+    def _on_opacity_wheel(self, event: tk.Event) -> None:
+        step = 0.05 if event.delta > 0 else -0.05
+        self._on_opacity_change(self._opacity + step)
+
     @staticmethod
     def _make_footer(parent: tk.Misc) -> ctk.CTkFrame:
         footer = ctk.CTkFrame(parent, fg_color=COLORS["bg"], corner_radius=0, height=28)
@@ -501,7 +558,7 @@ class QuickNotesApp(ctk.CTk):
         return ctk.CTkButton(
             parent,
             text=text,
-            width=54,
+            width=50,
             height=24,
             corner_radius=7,
             fg_color=COLORS["surface"],
@@ -517,8 +574,8 @@ class QuickNotesApp(ctk.CTk):
             inner.configure(
                 insertbackground=COLORS["text"],
                 selectbackground=COLORS["accent_soft"],
-                spacing1=2, spacing2=2, spacing3=2,
-                undo=True, maxundo=-1, padx=4, pady=2,
+                spacing1=3, spacing2=3, spacing3=3,
+                undo=True, maxundo=-1, padx=8, pady=6,
             )
         except Exception:
             pass
@@ -530,7 +587,7 @@ class QuickNotesApp(ctk.CTk):
             highlightthickness=0, bd=0, cursor="size_nw_se",
         )
         self._paint_grip()
-        self._grip.place(relx=1.0, rely=1.0, x=-2, y=-2, anchor="se")
+        self._grip.place(relx=1.0, rely=1.0, x=-3, y=-3, anchor="se")
         self._grip.bind("<Button-1>", self._start_resize)
         self._grip.bind("<B1-Motion>", self._on_resize)
         self._grip.bind("<ButtonRelease-1>", self._end_resize)
@@ -618,7 +675,12 @@ class QuickNotesApp(ctk.CTk):
 
     def _on_focus_out(self, _event=None) -> None:
         self._animate_glow(self._resting_glow())
-        if self._auto_shade and not self._collapsed and not self._palette.is_open:
+        if (
+            self._auto_shade
+            and not self._collapsed
+            and not self._palette.is_open
+            and not self._theme_studio.is_open
+        ):
             self._shade_job = self.after(180, self._check_auto_shade)
 
     def _check_auto_shade(self) -> None:
@@ -630,6 +692,8 @@ class QuickNotesApp(ctk.CTk):
     def _bind_shortcuts(self) -> None:
         self.bind("<Control-k>", lambda _e: self._intercept(self.toggle_palette))
         self.bind("<Control-K>", lambda _e: self._intercept(self.toggle_palette))
+        self.bind("<Control-t>", lambda _e: self._intercept(self.toggle_theme_studio))
+        self.bind("<Control-T>", lambda _e: self._intercept(self.toggle_theme_studio))
         self.bind("<Control-f>", lambda _e: self._intercept(self.open_search))
         self.bind("<Control-F>", lambda _e: self._intercept(self.open_search))
         self.bind("<Control-n>", lambda _e: self._intercept(self.create_new_note))
@@ -651,6 +715,9 @@ class QuickNotesApp(ctk.CTk):
         return "break"
 
     def _on_escape(self, _event=None) -> Optional[str]:
+        if self._theme_studio.is_open:
+            self._theme_studio.hide()
+            return "break"
         if self._palette.is_open:
             self._palette.hide()
             return "break"
@@ -670,7 +737,7 @@ class QuickNotesApp(ctk.CTk):
                 w = self._current_target_size()[0]
         except tk.TclError:
             w = self._current_target_size()[0]
-        return max(140, w - 120)
+        return max(130, w - 134)
 
     def _restore_geometry(self) -> None:
         width, height = self._current_target_size()
@@ -761,7 +828,6 @@ class QuickNotesApp(ctk.CTk):
         x = event.x_root - self._drag_offset[0]
         y = event.y_root - self._drag_offset[1]
 
-        # Hold Alt to bypass magnetic screen-edge snapping.
         if not (event.state & 0x20000):
             w, h = self.winfo_width(), self.winfo_height()
             ml, mt, mr, mb = get_monitor_work_area(self, int(x + w / 2), int(y + h / 2))
@@ -807,7 +873,7 @@ class QuickNotesApp(ctk.CTk):
             self.store.touch()
 
     def _slide_pill(self, index: int) -> None:
-        target = 1.0 + index * 52
+        target = 2.0 + index * 56
         if abs(target - self._pill_x) < 0.5:
             self._pill_x = target
             self._tab_pill.place_configure(x=round(target))
@@ -852,9 +918,9 @@ class QuickNotesApp(ctk.CTk):
             is_active = pid == active_id
             chip = ctk.CTkFrame(
                 self._note_chips_frame,
-                fg_color=COLORS["accent_soft"] if is_active else COLORS["surface"],
-                corner_radius=6,
-                height=22,
+                fg_color=COLORS["surface"] if is_active else "transparent",
+                corner_radius=7,
+                height=24,
             )
             chip.pack(side="left", padx=(0, 4))
 
@@ -865,29 +931,36 @@ class QuickNotesApp(ctk.CTk):
             title_lbl = ctk.CTkLabel(
                 chip,
                 text=display_title,
-                text_color=COLORS["text"] if is_active else COLORS["text_muted"],
+                text_color=COLORS["text"] if is_active else COLORS["text_faint"],
                 font=ctk.CTkFont(
                     family=FONT_FAMILY, size=11, weight="bold" if is_active else "normal"
                 ),
                 cursor="hand2",
-                padx=6,
+                padx=7,
             )
             title_lbl.pack(side="left", pady=1)
             attach_tooltip(title_lbl, f"{page['title']} (double-click to rename)")
             title_lbl.bind("<Button-1>", lambda _e, nid=pid: self.switch_note(nid))
-            title_lbl.bind("<Double-Button-1>", lambda _e, nid=pid, c=chip, l=title_lbl: self._start_note_rename(nid, c, l))
+            title_lbl.bind(
+                "<Double-Button-1>",
+                lambda _e, nid=pid, c=chip, l=title_lbl: self._start_note_rename(nid, c, l),
+            )
 
-            if is_active and can_delete:
-                close_lbl = ctk.CTkLabel(
-                    chip,
-                    text="×",
-                    text_color=COLORS["text_muted"],
-                    font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-                    cursor="hand2",
-                    padx=3,
-                )
-                close_lbl.pack(side="left", pady=1)
-                close_lbl.bind("<Button-1>", lambda _e, nid=pid: self.delete_note_page(nid))
+            if is_active:
+                if can_delete:
+                    close_lbl = ctk.CTkLabel(
+                        chip,
+                        text="×",
+                        text_color=COLORS["text_faint"],
+                        font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+                        cursor="hand2",
+                        padx=4,
+                    )
+                    close_lbl.pack(side="left", pady=1)
+                    close_lbl.bind("<Button-1>", lambda _e, nid=pid: self.delete_note_page(nid))
+                # Subtle 2px accent bar along bottom of active note chip
+                bar = ctk.CTkFrame(chip, fg_color=COLORS["accent"], height=2, corner_radius=1)
+                bar.place(relx=0.15, rely=1.0, y=-2, relwidth=0.70, anchor="sw")
 
     def switch_note(self, note_id: str) -> None:
         if note_id == self.store.active_note["id"]:
@@ -967,7 +1040,6 @@ class QuickNotesApp(ctk.CTk):
 
     # --------------------------------------------------------------- sizes
     def cycle_size(self) -> None:
-        """Step Compact -> Normal -> Large -> Compact."""
         self._custom_size = None
         self.store.settings["custom_size"] = None
         index = (SIZE_ORDER.index(self._size_key) + 1) % len(SIZE_ORDER)
@@ -1015,6 +1087,10 @@ class QuickNotesApp(ctk.CTk):
     def collapse_window(self) -> None:
         if self._collapsed:
             return
+        if self._theme_studio.is_open:
+            self._theme_studio.hide()
+        if self._palette.is_open:
+            self._palette.hide()
         self._collapsed = True
         self._minimize_button.set_icon("expand")
         self._body.grid_remove()
@@ -1032,7 +1108,7 @@ class QuickNotesApp(ctk.CTk):
         self._collapsed_badge.grid_remove()
         self._hairline_wrap.grid()
         self._body.grid()
-        self._grip.place(relx=1.0, rely=1.0, x=-2, y=-2, anchor="se")
+        self._grip.place(relx=1.0, rely=1.0, x=-3, y=-3, anchor="se")
         width, height = self._current_target_size()
         self._animate_geometry(width, height, duration=280, on_done=self._refresh_task_layout)
 
@@ -1046,9 +1122,31 @@ class QuickNotesApp(ctk.CTk):
             self._collapsed_badge.configure(text=f"{done}/{total} tasks")
 
     # --------------------------------------------------------- themes & font
+    def toggle_theme_studio(self) -> None:
+        if self._collapsed:
+            self.expand_window()
+        if self._palette.is_open:
+            self._palette.hide()
+        if self._theme_studio.is_open:
+            self._theme_studio.hide()
+        else:
+            self._theme_studio.show()
+
+    def _studio_state(self) -> Dict[str, object]:
+        return {
+            "theme": self.theme_key,
+            "opacity": self._opacity,
+            "font_size": self._font_size,
+            "mono_mode": self._mono_mode,
+            "markdown_hl": self._markdown_hl,
+            "ghost_mode": self.ghost_mode,
+            "auto_shade": self._auto_shade,
+        }
+
     def set_theme(self, key: str) -> None:
         resolved = apply_theme(key)
         self.theme_key = resolved
+        ctk.set_appearance_mode(theme_mode(resolved))
         self.store.settings["theme"] = resolved
         self.store.touch()
         self._refresh_all_themes()
@@ -1059,13 +1157,14 @@ class QuickNotesApp(ctk.CTk):
     def _refresh_all_themes(self) -> None:
         self.configure(fg_color=COLORS["bg"])
         for frame in (
-            self._header, self._tabs_wrap, self._controls, self._body,
+            self._header, self._controls, self._body,
             self._notes_view, self._tasks_view, self._note_bar,
             self._note_chips_frame, self._filter_bar,
         ):
             frame.configure(fg_color=COLORS["bg"])
 
-        self._tab_pill.configure(fg_color=COLORS["surface"])
+        self._tabs_wrap.configure(fg_color=COLORS["surface"])
+        self._tab_pill.configure(fg_color=COLORS["surface_hover"])
         for name, btn in self._tab_buttons.items():
             active = name == self._tab
             btn.configure(
@@ -1073,13 +1172,9 @@ class QuickNotesApp(ctk.CTk):
                 text_color=COLORS["text"] if active else COLORS["text_faint"],
             )
 
-        self._opacity_slider.configure(
-            fg_color=COLORS["surface"],
-            progress_color=COLORS["text_faint"],
-            button_color=COLORS["text_muted"],
-            button_hover_color=COLORS["text"],
+        self._theme_button.refresh_theme(
+            bg=COLORS["bg"], fg=COLORS["accent"], active_fg=COLORS["accent"]
         )
-
         for btn in (
             self._palette_button, self._pin_button, self._size_button,
             self._minimize_button, self._close_button, self._add_note_btn,
@@ -1091,19 +1186,20 @@ class QuickNotesApp(ctk.CTk):
         self._progress_fill.configure(fg_color=COLORS["accent"])
         self._collapsed_badge.configure(text_color=COLORS["text_faint"])
 
+        card_bg = COLORS.get("surface_card", COLORS["bg"])
         self._editor.configure(
-            fg_color=COLORS["bg"],
+            fg_color=card_bg,
             border_color=COLORS["border"],
             text_color=COLORS["text"],
             scrollbar_button_color=COLORS["surface"],
             scrollbar_button_hover_color=COLORS["surface_hover"],
         )
-        self._placeholder.configure(fg_color=COLORS["bg"], text_color=COLORS["text_faint"])
+        self._placeholder.configure(fg_color=card_bg, text_color=COLORS["text_faint"])
         self._md.configure_style(self._font_size, self._mono_mode, self._markdown_hl)
         self._md.highlight()
 
         self._task_entry.configure(
-            fg_color=COLORS["bg"],
+            fg_color=card_bg,
             border_color=COLORS["border"],
             text_color=COLORS["text"],
             placeholder_text_color=COLORS["text_faint"],
@@ -1111,6 +1207,8 @@ class QuickNotesApp(ctk.CTk):
         self._task_list.refresh_theme(font_size=self._font_size)
         self._refresh_filter_buttons()
 
+        for pill in (self._opacity_pill_notes, self._opacity_pill_tasks):
+            pill.configure(hover_color=COLORS["surface"], text_color=COLORS["text_faint"])
         for btn in (self._copy_button, self._task_copy_button):
             btn.configure(
                 fg_color=COLORS["surface"],
@@ -1122,6 +1220,8 @@ class QuickNotesApp(ctk.CTk):
 
         self._search_bar.refresh_theme()
         self._palette.refresh_theme()
+        if self._theme_studio.is_open:
+            self._theme_studio.refresh()
         self._toast.refresh_theme()
         self._rebuild_note_chips()
         self._paint_grip()
@@ -1132,6 +1232,7 @@ class QuickNotesApp(ctk.CTk):
         self._glow_color = target_glow
         for edge in self._edges:
             edge.configure(bg=target_glow)
+        apply_immersive_dark_mode(self, theme_mode(self.theme_key) == "dark")
         apply_dwm_border_color(self, target_glow)
 
     def step_font_size(self, delta: int) -> None:
@@ -1212,6 +1313,9 @@ class QuickNotesApp(ctk.CTk):
     def _on_opacity_change(self, value: float) -> None:
         self._opacity = _clamp(float(value), MIN_OPACITY, MAX_OPACITY)
         self._apply_opacity()
+        pct = f"{round(self._opacity * 100)}%"
+        for pill in (self._opacity_pill_notes, self._opacity_pill_tasks):
+            pill.configure(text=pct)
         self.store.settings["opacity"] = round(self._opacity, 3)
         self.store.touch()
 
@@ -1264,7 +1368,7 @@ class QuickNotesApp(ctk.CTk):
             self.expand_window()
         if not self._search_open:
             self._search_open = True
-            self._search_bar.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
+            self._search_bar.grid(row=0, column=0, sticky="ew", padx=14, pady=(8, 0))
         self._search_bar.open()
 
     def close_search(self) -> None:
@@ -1288,6 +1392,8 @@ class QuickNotesApp(ctk.CTk):
     def toggle_palette(self) -> None:
         if self._collapsed:
             self.expand_window()
+        if self._theme_studio.is_open:
+            self._theme_studio.hide()
         if self._palette.is_open:
             self._palette.hide()
         else:
@@ -1305,6 +1411,7 @@ class QuickNotesApp(ctk.CTk):
 
     def _build_commands(self) -> List[CommandItem]:
         cmds: List[CommandItem] = [
+            ("THEME", "Open Themes & Appearance Studio", "Ctrl+T", self.toggle_theme_studio),
             ("NOTE", "New note page", "Ctrl+N", self.create_new_note),
             ("EDIT", "Find in current view", "Ctrl+F", self.open_search),
             ("EDIT", "Insert timestamp", "Ctrl+Shift+D", self.insert_timestamp),
@@ -1349,7 +1456,7 @@ class QuickNotesApp(ctk.CTk):
             self._placeholder.place_forget()
             return
         try:
-            self._placeholder.place(x=14, y=9)
+            self._placeholder.place(x=18, y=12)
             self._placeholder.lift()
         except Exception:
             pass
@@ -1383,6 +1490,7 @@ class QuickNotesApp(ctk.CTk):
         text = self._editor.get("1.0", "end-1c")
         if text != self.store.notes:
             self.store.notes = text
+            self._status_dot.configure(text_color=COLORS["warning"])
             self._set_notes_status("Saving…")
         self._update_placeholder()
         self._schedule_md_highlight()
@@ -1413,12 +1521,13 @@ class QuickNotesApp(ctk.CTk):
         chars = len(text)
         when = ""
         if self.store.last_saved:
-            when = " · saved " + time.strftime("%H:%M", time.localtime(self.store.last_saved))
+            when = " · " + time.strftime("%H:%M", time.localtime(self.store.last_saved))
         ghost = " · GHOST" if self.ghost_mode else ""
-        self._set_notes_status(
-            f"{words}w · {chars}c{when}{ghost}",
-            warn=self.store.last_error is not None,
+        warn = self.store.last_error is not None
+        self._status_dot.configure(
+            text_color=COLORS["danger"] if warn else COLORS["success"]
         )
+        self._set_notes_status(f"{words}w · {chars}c{when}{ghost}", warn=warn)
 
     # ----------------------------------------------------------------- tasks
     def _set_task_filter(self, mode: str) -> None:
@@ -1450,7 +1559,7 @@ class QuickNotesApp(ctk.CTk):
             self._task_status.configure(text=f"All {total} done!")
         else:
             pct = round(done * 100 / total)
-            self._task_status.configure(text=f"{done} of {total} done ({pct}%)")
+            self._task_status.configure(text=f"{done}/{total} done ({pct}%)")
         self._update_hairline_progress()
 
     # ------------------------------------------------------------------ copy
@@ -1467,7 +1576,7 @@ class QuickNotesApp(ctk.CTk):
     def copy_export_markdown(self) -> None:
         self.store.notes = self._editor.get("1.0", "end-1c")
         md = self.store.export_markdown(include_all_notes=True)
-        self._copy_text(md, "Exported Markdown to clipboard!")
+        self._copy_text(md, "Exported Markdown!")
 
     def _copy_text(self, text: str, toast_msg: str) -> None:
         if not text.strip():
@@ -1503,7 +1612,8 @@ class QuickNotesApp(ctk.CTk):
         if ok:
             self._refresh_notes_status()
         else:
-            self._set_notes_status("⚠ Not saved", warn=True)
+            self._status_dot.configure(text_color=COLORS["danger"])
+            self._set_notes_status("Not saved", warn=True)
             if error:
                 print(f"Auto-save failed: {error}")
 

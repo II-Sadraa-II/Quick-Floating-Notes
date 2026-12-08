@@ -1,8 +1,5 @@
-"""Small reusable UI pieces: vector icon buttons, tooltips, search bar,
-command palette, confirm buttons, and toast.
-
-Icons are drawn with canvas primitives instead of emoji or an icon font, so
-nothing depends on which glyphs a machine happens to have installed.
+"""Reusable high-craft UI components: anti-aliased IconButton, tooltips,
+Theme Studio popover, SearchBar, CommandPalette, ConfirmButton, and Toast.
 """
 
 from __future__ import annotations
@@ -13,171 +10,31 @@ from typing import Callable, Dict, List, Optional, Tuple
 import customtkinter as ctk
 
 from .anim import Tween, ease_out_cubic, ease_out_quad, lerp, mix
-from .config import COLORS, FONT_FAMILY, FONT_MONO
-
-
-def round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float,
-               radius: float, **kwargs) -> int:
-    """Draw a rounded rectangle on a canvas (Tk has no native one)."""
-    points = [
-        x1 + radius, y1, x2 - radius, y1, x2, y1, x2, y1 + radius,
-        x2, y2 - radius, x2, y2, x2 - radius, y2, x1 + radius, y2,
-        x1, y2, x1, y2 - radius, x1, y1 + radius, x1, y1,
-    ]
-    return canvas.create_polygon(points, smooth=True, **kwargs)
-
-
-# ------------------------------------------------------------ vector drawers
-def _scale(val: float, size: int) -> float:
-    return val * (size / 26.0)
-
-
-def _draw_close(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(9), s(9), s(17), s(17), fill=color, width=1.7, capstyle="round")
-    canvas.create_line(s(17), s(9), s(9), s(17), fill=color, width=1.7, capstyle="round")
-
-
-def _draw_minimize(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(9), s(13.5), s(17), s(13.5), fill=color, width=1.7, capstyle="round")
-
-
-def _draw_expand(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    """Chevron up: restore the window from its collapsed bar."""
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(9), s(14.5), s(13), s(10), s(17), s(14.5), fill=color, width=1.7,
-                       capstyle="round", joinstyle="round")
-
-
-def _draw_size(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    """A 2x2 grid of dots: the size preset picker."""
-    s = lambda v: _scale(v, size)
-    for x, y in ((7.5, 7.5), (14.0, 7.5), (7.5, 14.0), (14.0, 14.0)):
-        round_rect(canvas, s(x), s(y), s(x + 4.8), s(y + 4.8), s(1.6), fill=color, outline="")
-
-
-def _draw_pin(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_oval(
-        s(9), s(5.5), s(17), s(13.5), outline=color, width=1.6,
-        fill=color if active else "",
-    )
-    canvas.create_line(s(13), s(13.5), s(13), s(19), fill=color, width=1.7, capstyle="round")
-
-
-def _draw_copy(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_rectangle(s(11), s(6.5), s(19), s(14.5), outline=color, width=1.5)
-    canvas.create_rectangle(s(7), s(10.5), s(15), s(18.5), outline=color, width=1.5)
-
-
-def _draw_plus(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(13), s(8.5), s(13), s(17.5), fill=color, width=1.7, capstyle="round")
-    canvas.create_line(s(8.5), s(13), s(17.5), s(13), fill=color, width=1.7, capstyle="round")
-
-
-def _draw_trash(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(7.5), s(9.5), s(18.5), s(9.5), fill=color, width=1.5, capstyle="round")
-    canvas.create_line(s(11), s(6.5), s(15), s(6.5), fill=color, width=1.5, capstyle="round")
-    canvas.create_line(s(9.5), s(9.5), s(10.3), s(18.5), fill=color, width=1.5, capstyle="round")
-    canvas.create_line(s(16.5), s(9.5), s(15.7), s(18.5), fill=color, width=1.5, capstyle="round")
-    canvas.create_line(s(10.3), s(18.5), s(15.7), s(18.5), fill=color, width=1.5, capstyle="round")
-
-
-def _draw_check(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(8.5), s(13), s(11.8), s(16.3), s(17.5), s(9.3), fill=color, width=2,
-                       capstyle="round", joinstyle="round")
-
-
-def _draw_search(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_oval(s(7.5), s(7.5), s(15.5), s(15.5), outline=color, width=1.6)
-    canvas.create_line(s(14.5), s(14.5), s(18.5), s(18.5), fill=color, width=1.7, capstyle="round")
-
-
-def _draw_command(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    """Sleek ``>_`` command-palette glyph."""
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(7.5), s(9.5), s(11.5), s(13.0), s(7.5), s(16.5),
-                       fill=color, width=1.7, capstyle="round", joinstyle="round")
-    canvas.create_line(s(13.0), s(16.5), s(18.5), s(16.5),
-                       fill=color, width=1.7, capstyle="round")
-
-
-def _draw_star(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    """Diamond/star priority marker (filled when active)."""
-    s = lambda v: _scale(v, size)
-    pts = [
-        s(13), s(6.5),
-        s(15.2), s(10.8),
-        s(19.5), s(13),
-        s(15.2), s(15.2),
-        s(13), s(19.5),
-        s(10.8), s(15.2),
-        s(6.5), s(13),
-        s(10.8), s(10.8),
-    ]
-    canvas.create_polygon(
-        pts,
-        outline=color,
-        fill=color if active else "",
-        width=1.4,
-        joinstyle="round",
-    )
-
-
-def _draw_up(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(8.5), s(15), s(13), s(10.5), s(17.5), s(15), fill=color,
-                       width=1.7, capstyle="round", joinstyle="round")
-
-
-def _draw_down(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_line(s(8.5), s(11), s(13), s(15.5), s(17.5), s(11), fill=color,
-                       width=1.7, capstyle="round", joinstyle="round")
-
-
-def _draw_theme(canvas: tk.Canvas, color: str, active: bool, size: int) -> None:
-    s = lambda v: _scale(v, size)
-    canvas.create_oval(s(7), s(7), s(19), s(19), outline=color, width=1.6)
-    canvas.create_oval(s(10.5), s(10.5), s(15.5), s(15.5), fill=color, outline="")
-
-
-_DRAWERS = {
-    "close": _draw_close,
-    "minimize": _draw_minimize,
-    "expand": _draw_expand,
-    "size": _draw_size,
-    "pin": _draw_pin,
-    "copy": _draw_copy,
-    "plus": _draw_plus,
-    "trash": _draw_trash,
-    "check": _draw_check,
-    "search": _draw_search,
-    "command": _draw_command,
-    "star": _draw_star,
-    "up": _draw_up,
-    "down": _draw_down,
-    "theme": _draw_theme,
-}
+from .config import (
+    COLORS,
+    FONT_FAMILY,
+    FONT_MONO,
+    MAX_OPACITY,
+    MIN_OPACITY,
+    theme_keys,
+    theme_label,
+    theme_preview,
+)
+from .icons import SUPPORTED_ICONS, render_icon_tk
 
 
 # ------------------------------------------------------------------ tooltips
 class _TooltipManager:
-    """Single shared floating dark tooltip pill for the whole app."""
+    """Single shared floating tooltip pill for the whole app."""
 
     def __init__(self) -> None:
         self._win: Optional[tk.Toplevel] = None
         self._label: Optional[tk.Label] = None
+        self._frame: Optional[tk.Frame] = None
         self._job: Optional[str] = None
         self._owner: Optional[tk.Misc] = None
 
-    def schedule(self, widget: tk.Misc, text: str, delay_ms: int = 480) -> None:
+    def schedule(self, widget: tk.Misc, text: str, delay_ms: int = 460) -> None:
         self.cancel()
         self._owner = widget
         try:
@@ -220,7 +77,7 @@ class _TooltipManager:
                 bg=COLORS["surface"],
                 fg=COLORS["text"],
                 font=(FONT_FAMILY, 9),
-                padx=7,
+                padx=8,
                 pady=3,
             )
             lbl.pack()
@@ -228,8 +85,15 @@ class _TooltipManager:
             self._label = lbl
             self._frame = frame
         else:
-            self._frame.configure(bg=COLORS["border"])
-            self._label.configure(text=text, bg=COLORS["surface"], fg=COLORS["text"])
+            if self._frame is not None:
+                self._frame.configure(bg=COLORS["border"])
+            if self._label is not None:
+                self._label.configure(
+                    text=text,
+                    bg=COLORS["surface"],
+                    fg=COLORS["text"],
+                    font=(FONT_FAMILY, 9),
+                )
 
         self._win.update_idletasks()
         w = self._win.winfo_reqwidth()
@@ -251,8 +115,8 @@ class _TooltipManager:
 _TOOLTIPS = _TooltipManager()
 
 
-def attach_tooltip(widget: tk.Misc, text: str, delay_ms: int = 480) -> None:
-    """Attach a crisp dark tooltip pill to ``widget``."""
+def attach_tooltip(widget: tk.Misc, text: str, delay_ms: int = 460) -> None:
+    """Attach a crisp tooltip pill to ``widget``."""
     widget.bind("<Enter>", lambda _e: _TOOLTIPS.schedule(widget, text, delay_ms), add="+")
     widget.bind("<Leave>", lambda _e: _TOOLTIPS.cancel(), add="+")
     widget.bind("<ButtonPress-1>", lambda _e: _TOOLTIPS.cancel(), add="+")
@@ -260,8 +124,8 @@ def attach_tooltip(widget: tk.Misc, text: str, delay_ms: int = 480) -> None:
 
 
 # --------------------------------------------------------------- IconButton
-class IconButton(tk.Canvas):
-    """A frameless icon button with hover and active (toggled) states."""
+class IconButton(tk.Label):
+    """Anti-aliased 4x-SSAA icon button with smooth animated hover/active states."""
 
     HOVER_MS = 110
 
@@ -289,18 +153,26 @@ class IconButton(tk.Canvas):
         self._uses_custom_fg = fg is not None
         self._uses_custom_active_fg = active_fg is not None
 
-        super().__init__(master, width=size, height=size, bg=self._bg,
-                         highlightthickness=0, bd=0, cursor="hand2", **kwargs)
-        self._icon = icon if icon in _DRAWERS else "check"
+        super().__init__(
+            master,
+            width=size,
+            height=size,
+            bg=self._bg,
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+            **kwargs,
+        )
+        self._icon = icon if icon in SUPPORTED_ICONS else "check"
         self._command = command
         self._size = size
         self._active = bool(active)
         self._ease = 0.0
         self._tween: Optional[Tween] = None
+        self._photo_ref = None
 
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
-        self.bind("<Button-1>", self._on_press)
         self.bind("<ButtonRelease-1>", self._on_release)
         if tooltip:
             attach_tooltip(self, tooltip)
@@ -330,18 +202,31 @@ class IconButton(tk.Canvas):
         self._paint()
 
     def _paint(self) -> None:
-        self.delete("all")
         ease = self._ease
         if self._active:
-            fill = mix(self._bg, COLORS["accent_soft"], min(1.0, 0.45 + 0.55 * ease))
-            round_rect(self, 1, 1, self._size - 1, self._size - 1, 7,
-                       fill=fill, outline="")
+            pill = mix(self._bg, COLORS["accent_soft"], min(1.0, 0.50 + 0.50 * ease))
+            fg = self._active_fg
         elif ease > 0.02:
-            round_rect(self, 1, 1, self._size - 1, self._size - 1, 7,
-                       fill=mix(self._bg, self._hover_bg, ease), outline="")
+            pill = mix(self._bg, self._hover_bg, ease)
+            fg = mix(self._fg, self._hover_fg, ease)
+        else:
+            pill = None
+            fg = self._fg
 
-        color = self._active_fg if self._active else mix(self._fg, self._hover_fg, ease)
-        _DRAWERS[self._icon](self, color, self._active, self._size)
+        photo = render_icon_tk(
+            self._icon,
+            self._size,
+            fg,
+            self._bg,
+            pill_hex=pill,
+            active=self._active,
+            radius=7,
+        )
+        self._photo_ref = photo
+        try:
+            self.configure(image=photo)
+        except tk.TclError:
+            pass
 
     def set_active(self, active: bool) -> None:
         active = bool(active)
@@ -350,7 +235,7 @@ class IconButton(tk.Canvas):
             self._paint()
 
     def set_icon(self, icon: str) -> None:
-        icon = icon if icon in _DRAWERS else self._icon
+        icon = icon if icon in SUPPORTED_ICONS else self._icon
         if icon != self._icon:
             self._icon = icon
             self._paint()
@@ -384,9 +269,6 @@ class IconButton(tk.Canvas):
     def _on_leave(self, _event=None) -> None:
         self._animate_ease(0.0)
 
-    def _on_press(self, _event=None) -> None:
-        return
-
     def _on_release(self, event=None) -> None:
         if event is not None and not (0 <= event.x <= self._size and 0 <= event.y <= self._size):
             return
@@ -398,7 +280,7 @@ class IconButton(tk.Canvas):
 
 # -------------------------------------------------------------- ConfirmButton
 class ConfirmButton(ctk.CTkButton):
-    """A small text button that needs two clicks, so nothing is wiped by accident."""
+    """A small pill button that needs two clicks, so nothing is wiped by accident."""
 
     def __init__(
         self,
@@ -408,7 +290,7 @@ class ConfirmButton(ctk.CTkButton):
         *,
         confirm_text: str = "Sure?",
         confirm_ms: int = 2600,
-        width: int = 58,
+        width: int = 56,
         **kwargs,
     ) -> None:
         super().__init__(
@@ -436,7 +318,7 @@ class ConfirmButton(ctk.CTkButton):
             self.configure(
                 fg_color=COLORS["danger"],
                 hover_color=COLORS["danger_hover"],
-                text_color=COLORS["text"],
+                text_color="#FFFFFF",
             )
         else:
             self.configure(
@@ -449,7 +331,7 @@ class ConfirmButton(ctk.CTkButton):
         if not self._armed:
             self._armed = True
             self.configure(text=self._confirm_text, fg_color=COLORS["danger"],
-                           hover_color=COLORS["danger_hover"], text_color=COLORS["text"])
+                           hover_color=COLORS["danger_hover"], text_color="#FFFFFF")
             self._reset_job = self.after(self._confirm_ms, self.disarm)
             return
         self.disarm()
@@ -485,9 +367,9 @@ class Toast:
             host,
             text="",
             fg_color=COLORS["surface_hover"],
-            corner_radius=9,
+            corner_radius=10,
             text_color=COLORS["text"],
-            font=ctk.CTkFont(family=FONT_FAMILY, size=12),
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
             height=26,
         )
 
@@ -555,6 +437,276 @@ class Toast:
         self._slide = Tween(self._host, 140, frame, done, ease=ease_out_quad)
 
 
+# --------------------------------------------------------------- ThemeStudio
+class ThemeStudio(ctk.CTkFrame):
+    """Floating in-window studio for live visual theme switching, opacity, and toggles."""
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        *,
+        on_select_theme: Callable[[str], None],
+        on_opacity_change: Callable[[float], None],
+        on_step_font: Callable[[int], None],
+        on_toggle_mono: Callable[[], None],
+        on_toggle_md: Callable[[], None],
+        on_toggle_ghost: Callable[[], None],
+        on_toggle_shade: Callable[[], None],
+        state_provider: Callable[[], Dict[str, object]],
+        on_dismiss: Callable[[], None],
+    ) -> None:
+        super().__init__(
+            master,
+            fg_color=COLORS["surface_card"],
+            border_color=COLORS["accent"],
+            border_width=1,
+            corner_radius=12,
+        )
+        self._on_select_theme = on_select_theme
+        self._on_opacity_change = on_opacity_change
+        self._on_step_font = on_step_font
+        self._on_toggle_mono = on_toggle_mono
+        self._on_toggle_md = on_toggle_md
+        self._on_toggle_ghost = on_toggle_ghost
+        self._on_toggle_shade = on_toggle_shade
+        self._state_provider = state_provider
+        self._on_dismiss = on_dismiss
+        self._visible = False
+        self._cards: Dict[str, ctk.CTkFrame] = {}
+
+        self.grid_columnconfigure(0, weight=1)
+
+        # Header
+        top = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
+        top.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 6))
+        top.grid_columnconfigure(0, weight=1)
+
+        self._title_lbl = ctk.CTkLabel(
+            top,
+            text="Appearance & Themes",
+            anchor="w",
+            text_color=COLORS["text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
+        )
+        self._title_lbl.grid(row=0, column=0, sticky="w")
+
+        self._close_btn = IconButton(
+            top, "close", self.hide, size=22, bg=COLORS["surface_card"], tooltip="Close (Esc)"
+        )
+        self._close_btn.grid(row=0, column=1, sticky="e")
+
+        # Theme swatch grid (2 columns)
+        self._grid = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
+        self._grid.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 8))
+        self._grid.grid_columnconfigure((0, 1), weight=1)
+
+        # Opacity control
+        self._op_row = ctk.CTkFrame(self, fg_color=COLORS["surface"], corner_radius=8)
+        self._op_row.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 8))
+        self._op_row.grid_columnconfigure(1, weight=1)
+
+        self._op_title = ctk.CTkLabel(
+            self._op_row, text="Opacity", text_color=COLORS["text_muted"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
+        )
+        self._op_title.grid(row=0, column=0, padx=(10, 8), pady=6)
+
+        self._op_slider = ctk.CTkSlider(
+            self._op_row,
+            from_=MIN_OPACITY,
+            to=MAX_OPACITY,
+            height=14,
+            border_width=3,
+            fg_color=COLORS["bg"],
+            progress_color=COLORS["accent"],
+            button_color=COLORS["text"],
+            button_hover_color=COLORS["accent"],
+            command=self._handle_opacity,
+        )
+        self._op_slider.grid(row=0, column=1, sticky="ew", pady=6)
+
+        self._op_pct = ctk.CTkLabel(
+            self._op_row, text="95%", width=36, anchor="e",
+            text_color=COLORS["text"],
+            font=ctk.CTkFont(family=FONT_MONO, size=10, weight="bold"),
+        )
+        self._op_pct.grid(row=0, column=2, padx=(6, 10), pady=6)
+
+        # Quick switches row
+        self._toggles_row = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
+        self._toggles_row.grid(row=3, column=0, sticky="ew", padx=10, pady=(0, 10))
+        self._toggle_btns: Dict[str, ctk.CTkButton] = {}
+        self._build_toggles()
+
+    def _build_toggles(self) -> None:
+        self._font_minus = ctk.CTkButton(
+            self._toggles_row, text="A-", width=28, height=24, corner_radius=6,
+            fg_color=COLORS["surface"], hover_color=COLORS["surface_hover"],
+            text_color=COLORS["text_muted"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            command=lambda: self._step_font(-1),
+        )
+        self._font_minus.pack(side="left", padx=(0, 2))
+
+        self._font_lbl = ctk.CTkLabel(
+            self._toggles_row, text="13", width=24,
+            text_color=COLORS["text_muted"],
+            font=ctk.CTkFont(family=FONT_MONO, size=10),
+        )
+        self._font_lbl.pack(side="left")
+
+        self._font_plus = ctk.CTkButton(
+            self._toggles_row, text="A+", width=28, height=24, corner_radius=6,
+            fg_color=COLORS["surface"], hover_color=COLORS["surface_hover"],
+            text_color=COLORS["text_muted"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            command=lambda: self._step_font(1),
+        )
+        self._font_plus.pack(side="left", padx=(2, 8))
+
+        specs = (
+            ("mono", "Mono", self._on_toggle_mono),
+            ("md", "MD", self._on_toggle_md),
+            ("ghost", "Ghost", self._on_toggle_ghost),
+            ("shade", "Shade", self._on_toggle_shade),
+        )
+        for key, label, cmd in specs:
+            btn = ctk.CTkButton(
+                self._toggles_row,
+                text=label,
+                width=42,
+                height=24,
+                corner_radius=6,
+                fg_color=COLORS["surface"],
+                hover_color=COLORS["surface_hover"],
+                text_color=COLORS["text_muted"],
+                font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+                command=lambda c=cmd: self._trigger_toggle(c),
+            )
+            btn.pack(side="left", padx=(0, 4))
+            self._toggle_btns[key] = btn
+
+    @property
+    def is_open(self) -> bool:
+        return self._visible
+
+    def show(self) -> None:
+        self._visible = True
+        self.refresh()
+        self.place(relx=0.5, y=52, anchor="n", relwidth=0.92)
+        self.lift()
+
+    def hide(self) -> None:
+        if not self._visible:
+            return
+        self._visible = False
+        self.place_forget()
+        self._on_dismiss()
+
+    def _step_font(self, delta: int) -> None:
+        self._on_step_font(delta)
+        self.refresh()
+
+    def _trigger_toggle(self, fn: Callable[[], None]) -> None:
+        fn()
+        self.refresh()
+
+    def _handle_opacity(self, value: float) -> None:
+        self._op_pct.configure(text=f"{round(float(value) * 100)}%")
+        self._on_opacity_change(float(value))
+
+    def refresh(self) -> None:
+        st = self._state_provider()
+        active_theme = str(st.get("theme", "violet"))
+        opacity = float(st.get("opacity", 0.95))
+        font_size = int(st.get("font_size", 13))
+
+        self.configure(fg_color=COLORS["surface_card"], border_color=COLORS["accent"])
+        self._title_lbl.configure(text_color=COLORS["text"])
+        self._close_btn.refresh_theme(bg=COLORS["surface_card"])
+
+        self._op_row.configure(fg_color=COLORS["surface"])
+        self._op_title.configure(text_color=COLORS["text_muted"])
+        self._op_pct.configure(text=f"{round(opacity * 100)}%", text_color=COLORS["text"])
+        self._op_slider.configure(
+            fg_color=COLORS["bg"],
+            progress_color=COLORS["accent"],
+            button_color=COLORS["text"],
+            button_hover_color=COLORS["accent"],
+        )
+        self._op_slider.set(opacity)
+
+        self._font_lbl.configure(text=f"{font_size}", text_color=COLORS["text_muted"])
+        for fbtn in (self._font_minus, self._font_plus):
+            fbtn.configure(
+                fg_color=COLORS["surface"],
+                hover_color=COLORS["surface_hover"],
+                text_color=COLORS["text_muted"],
+            )
+
+        states = {
+            "mono": bool(st.get("mono_mode", False)),
+            "md": bool(st.get("markdown_hl", True)),
+            "ghost": bool(st.get("ghost_mode", False)),
+            "shade": bool(st.get("auto_shade", False)),
+        }
+        for k, btn in self._toggle_btns.items():
+            on = states[k]
+            btn.configure(
+                fg_color=COLORS["accent_soft"] if on else COLORS["surface"],
+                hover_color=COLORS["accent_hover"] if on else COLORS["surface_hover"],
+                text_color=COLORS["accent"] if on else COLORS["text_muted"],
+            )
+
+        # Rebuild theme swatch cards cleanly
+        for child in self._grid.winfo_children():
+            child.destroy()
+        self._cards.clear()
+
+        for idx, tkey in enumerate(theme_keys()):
+            bg_c, card_c, acc_c = theme_preview(tkey)
+            is_act = tkey == active_theme
+            card = ctk.CTkFrame(
+                self._grid,
+                fg_color=COLORS["surface"],
+                border_color=COLORS["accent"] if is_act else COLORS["border"],
+                border_width=2 if is_act else 1,
+                corner_radius=9,
+                height=34,
+                cursor="hand2",
+            )
+            card.grid(row=idx // 2, column=idx % 2, sticky="ew", padx=3, pady=3)
+            card.grid_propagate(False)
+            card.grid_columnconfigure(3, weight=1)
+
+            sw_bg = ctk.CTkFrame(card, fg_color=bg_c, width=10, height=16, corner_radius=3,
+                                 border_width=1, border_color=COLORS["border"])
+            sw_bg.grid(row=0, column=0, padx=(8, 2), pady=9)
+            sw_card = ctk.CTkFrame(card, fg_color=card_c, width=10, height=16, corner_radius=3)
+            sw_card.grid(row=0, column=1, padx=(0, 2), pady=9)
+            sw_acc = ctk.CTkFrame(card, fg_color=acc_c, width=10, height=16, corner_radius=3)
+            sw_acc.grid(row=0, column=2, padx=(0, 7), pady=9)
+
+            lbl = ctk.CTkLabel(
+                card,
+                text=theme_label(tkey),
+                anchor="w",
+                text_color=COLORS["text"] if is_act else COLORS["text_muted"],
+                font=ctk.CTkFont(
+                    family=FONT_FAMILY, size=11, weight="bold" if is_act else "normal"
+                ),
+            )
+            lbl.grid(row=0, column=3, sticky="ew", padx=(0, 6))
+
+            for w in (card, sw_bg, sw_card, sw_acc, lbl):
+                w.bind("<Button-1>", lambda _e, k=tkey: self._pick_theme(k))
+            self._cards[tkey] = card
+
+    def _pick_theme(self, key: str) -> None:
+        self._on_select_theme(key)
+        self.refresh()
+
+
 # ----------------------------------------------------------------- SearchBar
 class SearchBar(ctk.CTkFrame):
     """Compact inline find bar triggered by ``Ctrl+F``."""
@@ -565,7 +717,7 @@ class SearchBar(ctk.CTkFrame):
         on_query: Callable[[str, int], None],
         on_close: Callable[[], None],
     ) -> None:
-        super().__init__(master, fg_color=COLORS["surface"], corner_radius=8, height=30)
+        super().__init__(master, fg_color=COLORS["surface"], corner_radius=9, height=32)
         self.grid_propagate(False)
         self.grid_columnconfigure(0, weight=1)
         self._on_query = on_query
@@ -583,7 +735,7 @@ class SearchBar(ctk.CTkFrame):
             placeholder_text_color=COLORS["text_faint"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=12),
         )
-        self.entry.grid(row=0, column=0, sticky="ew", padx=(6, 4), pady=3)
+        self.entry.grid(row=0, column=0, sticky="ew", padx=(8, 4), pady=4)
         self.entry.bind("<KeyRelease>", self._on_type)
         self.entry.bind("<Return>", lambda _e: self.step(1))
         self.entry.bind("<Shift-Return>", lambda _e: self.step(-1))
@@ -612,7 +764,7 @@ class SearchBar(ctk.CTkFrame):
             self, "close", self.close, size=22,
             bg=COLORS["surface"], tooltip="Close (Esc)",
         )
-        self._close_btn.grid(row=0, column=4, padx=(1, 4))
+        self._close_btn.grid(row=0, column=4, padx=(1, 5))
 
     def refresh_theme(self) -> None:
         self.configure(fg_color=COLORS["surface"])
@@ -660,7 +812,6 @@ class SearchBar(ctk.CTkFrame):
 
 # ------------------------------------------------------------ CommandPalette
 CommandItem = Tuple[str, str, str, Callable[[], None]]
-# (category_badge, label, shortcut_hint, callback)
 
 
 class CommandPalette(ctk.CTkFrame):
@@ -676,10 +827,10 @@ class CommandPalette(ctk.CTkFrame):
     ) -> None:
         super().__init__(
             master,
-            fg_color=COLORS["surface"],
+            fg_color=COLORS["surface_card"],
             border_color=COLORS["accent"],
             border_width=1,
-            corner_radius=11,
+            corner_radius=12,
         )
         self._provider = items_provider
         self._on_dismiss = on_dismiss
@@ -697,7 +848,7 @@ class CommandPalette(ctk.CTkFrame):
             height=34,
             corner_radius=8,
             border_width=0,
-            fg_color=COLORS["bg"],
+            fg_color=COLORS["surface"],
             text_color=COLORS["text"],
             placeholder_text_color=COLORS["text_faint"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=12),
@@ -718,9 +869,9 @@ class CommandPalette(ctk.CTkFrame):
         return self._visible
 
     def refresh_theme(self) -> None:
-        self.configure(fg_color=COLORS["surface"], border_color=COLORS["accent"])
+        self.configure(fg_color=COLORS["surface_card"], border_color=COLORS["accent"])
         self.entry.configure(
-            fg_color=COLORS["bg"],
+            fg_color=COLORS["surface"],
             text_color=COLORS["text"],
             placeholder_text_color=COLORS["text_faint"],
         )
@@ -733,7 +884,7 @@ class CommandPalette(ctk.CTkFrame):
         self.entry.delete(0, "end")
         self._selected = 0
         self._apply_filter("")
-        self.place(relx=0.5, y=54, anchor="n", relwidth=0.92)
+        self.place(relx=0.5, y=52, anchor="n", relwidth=0.92)
         self.lift()
         self.entry.focus_set()
 
@@ -784,9 +935,9 @@ class CommandPalette(ctk.CTkFrame):
             is_sel = idx == self._selected
             row = ctk.CTkFrame(
                 self._list_frame,
-                fg_color=COLORS["accent_soft"] if is_sel else COLORS["surface"],
+                fg_color=COLORS["accent_soft"] if is_sel else COLORS["surface_card"],
                 corner_radius=7,
-                height=28,
+                height=29,
                 cursor="hand2",
             )
             row.grid(row=idx, column=0, sticky="ew", pady=1)
@@ -796,14 +947,14 @@ class CommandPalette(ctk.CTkFrame):
             badge_lbl = ctk.CTkLabel(
                 row,
                 text=badge,
-                fg_color=COLORS["bg"],
+                fg_color=COLORS["surface"],
                 corner_radius=5,
                 text_color=COLORS["accent"] if is_sel else COLORS["text_faint"],
                 font=ctk.CTkFont(family=FONT_MONO, size=9, weight="bold"),
                 width=42,
                 height=18,
             )
-            badge_lbl.grid(row=0, column=0, padx=(6, 6), pady=4)
+            badge_lbl.grid(row=0, column=0, padx=(6, 6), pady=5)
 
             title_lbl = ctk.CTkLabel(
                 row,
@@ -832,9 +983,9 @@ class CommandPalette(ctk.CTkFrame):
     def _update_selection_highlight(self) -> None:
         for idx, (row, badge_lbl, title_lbl, _hint) in enumerate(self._rows):
             is_sel = idx == self._selected
-            row.configure(fg_color=COLORS["accent_soft"] if is_sel else COLORS["surface"])
+            row.configure(fg_color=COLORS["accent_soft"] if is_sel else COLORS["surface_card"])
             badge_lbl.configure(
-                fg_color=COLORS["bg"],
+                fg_color=COLORS["surface"],
                 text_color=COLORS["accent"] if is_sel else COLORS["text_faint"],
             )
             title_lbl.configure(text_color=COLORS["text"] if is_sel else COLORS["text_muted"])

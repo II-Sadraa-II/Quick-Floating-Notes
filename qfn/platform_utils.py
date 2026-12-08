@@ -53,6 +53,47 @@ def apply_rounded_corners(window: Any) -> bool:
         return False
 
 
+def apply_immersive_dark_mode(window: Any, dark: bool = True) -> bool:
+    """Sync Windows 11 DWM dark-mode attribute with the active theme."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        dwmapi = ctypes.windll.dwmapi
+        hwnd = _root_hwnd(window)
+        val = ctypes.c_int(1 if dark else 0)
+        result = dwmapi.DwmSetWindowAttribute(
+            ctypes.c_void_p(hwnd),
+            20,  # DWMWA_USE_IMMERSIVE_DARK_MODE
+            ctypes.byref(val),
+            ctypes.sizeof(val),
+        )
+        return result == 0
+    except Exception:
+        return False
+
+
+def enable_drop_shadow(window: Any) -> bool:
+    """Enable native Win32 class drop shadow on borderless Tk windows."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        hwnd = _root_hwnd(window)
+        gcl_style = -26
+        cs_dropshadow = 0x00020000
+        get_cls = getattr(user32, "GetClassLongPtrW", user32.GetClassLongW)
+        set_cls = getattr(user32, "SetClassLongPtrW", user32.SetClassLongW)
+        style = get_cls(hwnd, gcl_style)
+        set_cls(hwnd, gcl_style, style | cs_dropshadow)
+        return True
+    except Exception:
+        return False
+
+
 def apply_dwm_border_color(window: Any, hex_color: str) -> bool:
     """Tint the Windows 11 DWM border to match the active theme glow."""
     if os.name != "nt":
@@ -105,10 +146,10 @@ def get_virtual_screen_bounds(window: Any) -> Tuple[int, int, int, int]:
             import ctypes
 
             user32 = ctypes.windll.user32
-            left = int(user32.GetSystemMetrics(76))    # SM_XVIRTUALSCREEN
-            top = int(user32.GetSystemMetrics(77))     # SM_YVIRTUALSCREEN
-            width = int(user32.GetSystemMetrics(78))   # SM_CXVIRTUALSCREEN
-            height = int(user32.GetSystemMetrics(79))  # SM_CYVIRTUALSCREEN
+            left = int(user32.GetSystemMetrics(76))
+            top = int(user32.GetSystemMetrics(77))
+            width = int(user32.GetSystemMetrics(78))
+            height = int(user32.GetSystemMetrics(79))
             if width > 0 and height > 0:
                 return left, top, width, height
         except Exception:
@@ -133,7 +174,7 @@ def get_monitor_work_area(window: Any, x: int, y: int) -> Tuple[int, int, int, i
 
             user32 = ctypes.windll.user32
             pt = wintypes.POINT(int(x), int(y))
-            monitor = user32.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
+            monitor = user32.MonitorFromPoint(pt, 2)
             if monitor:
                 info = MONITORINFO()
                 info.cbSize = ctypes.sizeof(MONITORINFO)
@@ -160,7 +201,7 @@ def open_folder(path: Path) -> bool:
 
 
 def hide_console_window() -> None:
-    """Hide the console window that python.exe may show (useful when launched from a shortcut)."""
+    """Hide the console window that python.exe may show."""
     if os.name != "nt":
         return
     try:
@@ -170,6 +211,6 @@ def hide_console_window() -> None:
         user32 = ctypes.windll.user32
         hwnd = kernel32.GetConsoleWindow()
         if hwnd:
-            user32.ShowWindow(hwnd, 0)  # SW_HIDE
+            user32.ShowWindow(hwnd, 0)
     except Exception:
         pass

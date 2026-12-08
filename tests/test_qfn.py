@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from qfn import anim, config, markdown, storage
+from qfn import anim, config, icons, markdown, storage
 
 
 class TestConfigAndThemes(unittest.TestCase):
@@ -16,19 +16,30 @@ class TestConfigAndThemes(unittest.TestCase):
         config.apply_theme(config.DEFAULT_THEME)
 
     def test_all_themes_have_consistent_keys(self) -> None:
+        self.assertGreaterEqual(len(config.THEMES), 8)
         expected = set(config.THEMES[config.DEFAULT_THEME]["colors"].keys())  # type: ignore[union-attr]
         for key, entry in config.THEMES.items():
             self.assertEqual(set(entry["colors"].keys()), expected, msg=f"Theme {key} key mismatch")  # type: ignore[union-attr]
+            self.assertIn(entry.get("mode"), ("dark", "light"))
 
     def test_apply_theme_mutates_colors_in_place(self) -> None:
         ref = config.COLORS
-        resolved = config.apply_theme("cyan")
-        self.assertEqual(resolved, "cyan")
+        resolved = config.apply_theme("paper")
+        self.assertEqual(resolved, "paper")
         self.assertIs(ref, config.COLORS)
-        self.assertEqual(config.COLORS["accent"], config.THEMES["cyan"]["colors"]["accent"])  # type: ignore[index]
+        self.assertEqual(config.COLORS["accent"], config.THEMES["paper"]["colors"]["accent"])  # type: ignore[index]
+        self.assertEqual(config.theme_mode("paper"), "light")
 
     def test_unknown_theme_falls_back(self) -> None:
         self.assertEqual(config.apply_theme("nonexistent"), config.DEFAULT_THEME)
+
+
+class TestIcons(unittest.TestCase):
+    def test_ssaa_renders_all_icons(self) -> None:
+        for name in icons.SUPPORTED_ICONS:
+            img = icons.render_icon_pil(name, 26, "#FFFFFF", "#111115", pill_hex="#272732", active=True)
+            self.assertEqual(img.size, (26, 26))
+            self.assertEqual(img.mode, "RGBA")
 
 
 class TestAnimHelpers(unittest.TestCase):
@@ -183,8 +194,12 @@ class TestAppSmoke(unittest.TestCase):
                 app._on_task_add()
                 app._set_task_filter("active")
 
-                for theme in ("cyan", "rose", "oled", "violet"):
+                for theme in ("tokyo", "catppuccin", "paper", "violet"):
                     app.set_theme(theme)
+
+                app.toggle_theme_studio()
+                self.assertTrue(app._theme_studio.is_open)
+                app._theme_studio.hide()
 
                 app.toggle_palette()
                 self.assertTrue(app._palette.is_open)

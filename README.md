@@ -19,8 +19,9 @@ Use `launch.bat` (or `pythonw run.py`) for daily use: it starts the app without 
 | Size | Header size button (4 dots) steps `Compact` -> `Normal` -> `Large` around its centre; dragging the bottom-right grip sets and remembers any custom size |
 | Minimize | Header minimize button (or double-clicking the header) rolls the window up into a 56 px summary bar; click again to expand |
 | Motion | One 60 fps tween engine drives every change: fade/slide intro, fade out to tray, animated resize/collapse, sliding tab pill, hover fades, and toast pills |
-| Glow & Themes | A 1 px Hyprland-style accent border glows on focus and tints Windows 11 DWM chrome; switch between 6 dark themes (`Hypr Violet`, `Cyber Cyan`, `Rosé Pine`, `Emerald`, `Amber Gold`, `OLED Pitch`) |
+| Glow & Themes | A 1 px Hyprland-style accent border glows on focus and tints Windows 11 DWM chrome + native drop shadow; click the header swatch (`Ctrl+T`) for the **Theme Studio** with 8 curated themes (`Obsidian Violet`, `Tokyo Night`, `Catppuccin`, `Midnight Cyan`, `Rosé Pine`, `Cyber Mint`, `Espresso Gold`, and light `Soft Paper`) |
 | Command Palette | `Ctrl+K` (or `>_` button) opens a Raycast-style quick action bar to jump between notes, switch themes, export Markdown, toggle fonts, or run commands |
+| Anti-Aliased Icons | All icons are rendered at 4x supersampling (`4x SSAA`) via Pillow for sharp lines on high-DPI screens, paired with Windows 11 `Segoe UI Variable` & `Cascadia Code` fonts |
 | Multi-Note Pages | Note chip strip above the editor: click `+` (`Ctrl+N`) for a new note page, double-click a chip to rename inline, `×` to remove |
 | Markdown Editor | Live subtle syntax highlighting (`#` headings, `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `> quote`, `- [ ]` checkboxes, `Ctrl+Click` links), smart list continuation on `Enter`, `Ctrl+B`/`Ctrl+I`/`Ctrl+\`` formatting, `Ctrl+Enter` checkbox toggle, `Ctrl+Shift+D` timestamp, `Ctrl+=`/`Ctrl+-` font zoom, and monospace toggle |
 | Find & Filter | `Ctrl+F` opens an inline find bar in Notes (with match counter and next/prev) or filters Tasks live |
@@ -38,6 +39,7 @@ Use `launch.bat` (or `pythonw run.py`) for daily use: it starts the app without 
 | --- | --- |
 | `Ctrl+Shift+N` | Global show / hide window |
 | `Ctrl+Shift+G` | Global toggle Ghost click-through mode |
+| `Ctrl+T` | Open Themes & Appearance Studio |
 | `Ctrl+K` | Open Command Palette |
 | `Ctrl+F` | Find in note / filter tasks |
 | `Ctrl+N` | Create new note page |
@@ -54,7 +56,8 @@ Use `launch.bat` (or `pythonw run.py`) for daily use: it starts the app without 
 run.py                  entry point
 requirements.txt        dependencies (customtkinter, pystray, Pillow, keyboard)
 launch.bat              starts with pythonw, no console
-qfn/config.py           paths, 6 dark themes, size presets, limits, hotkey names
+qfn/config.py           paths, 8 curated themes, size presets, dynamic font resolution
+qfn/icons.py            4x-SSAA anti-aliased Pillow vector icon renderer
 qfn/anim.py             tween engine: easing curves, colour blend, 60 fps tweens
 qfn/storage.py          v2 multi-note & task JSON load/migrate/validate/atomic save + export
 qfn/markdown.py         live Markdown tag highlighter, smart list continuation, URL clicks
