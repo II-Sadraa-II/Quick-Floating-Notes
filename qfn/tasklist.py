@@ -1,9 +1,9 @@
-"""The Tasks tab: fast capture plus a clickable daily checklist."""
+"""The Tasks tab: fast capture, priorities, inline editing, filtering, and progress."""
 
 from __future__ import annotations
 
 import tkinter as tk
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import customtkinter as ctk
 
@@ -12,25 +12,21 @@ from .config import COLORS, FONT_FAMILY
 from .storage import Store
 from .widgets import IconButton
 
+_FONTS: Dict[tuple, ctk.CTkFont] = {}
 
-_FONTS = {}
 
-
-def _task_font(done: bool) -> ctk.CTkFont:
+def _task_font(done: bool, size: int = 13) -> ctk.CTkFont:
     """Completed tasks are struck through *and* dimmed, so the state reads at a glance."""
-    if done not in _FONTS:
-        _FONTS[done] = ctk.CTkFont(family=FONT_FAMILY, size=13, overstrike=done)
-    return _FONTS[done]
+    key = (bool(done), int(size))
+    if key not in _FONTS:
+        _FONTS[key] = ctk.CTkFont(family=FONT_FAMILY, size=size, overstrike=done)
+    return _FONTS[key]
 
 
 class TaskRow(ctk.CTkFrame):
-    """One checklist line: checkbox, wrapped text, delete button.
+    """One checklist line: priority star, checkbox, editable text, delete button."""
 
-    Rows fade in when the list is rebuilt, and the label colour slides between
-    "active" and "done" instead of flipping, so completing a task feels soft.
-    """
-
-    FADE_MS = 220
+    FADE_MS = 180
 
     def __init__(
         self,
@@ -39,19 +35,38 @@ class TaskRow(ctk.CTkFrame):
         store: Store,
         on_changed: Callable[[], None],
         on_deleted: Callable[[], None],
+        *,
+        font_size: int = 13,
+        animate_in: bool = True,
     ) -> None:
-        super().__init__(master, fg_color=COLORS["bg"], corner_radius=0)
+        super().__init__(master, fg_color=COLORS["bg"], corner_radius=7)
         self.task = task
         self.store = store
         self._on_changed = on_changed
         self._on_deleted = on_deleted
+        self._font_size = font_size
         self._colour_tween: Optional[Tween] = None
-        self.grid_columnconfigure(1, weight=1)
+        self._edit_entry: Optional[ctk.CTkEntry] = None
+        self.grid_columnconfigure(2, weight=1)
 
         done = bool(task.get("done"))
-        wrap = int(getattr(master, "_wrap", 228))
+        priority = int(task.get("priority", 0)) > 0
+        wrap = int(getattr(master, "_wrap", 210))
         self._target_color = COLORS["text_faint"] if done else COLORS["text"]
-        self._color = COLORS["bg"]  # start invisible-ish, then fade in
+        self._color = COLORS["bg"] if animate_in else self._target_color
+
+        self.star_button = IconButton(
+            self,
+            "star",
+            self._toggle_priority,
+            size=20,
+            bg=COLORS["bg"],
+            fg=COLORS["text_faint"],
+            active_fg=COLORS.get("warning", COLORS["accent"]),
+            active=priority,
+            tooltip="Toggle priority",
+        )
+        self.star_button.grid(row=0, column=0, sticky="n", padx=(2, 2), pady=(3, 0))
 
         self.var = tk.BooleanVar(value=done)
         self.checkbox = ctk.CTkCheckBox(
@@ -70,7 +85,7 @@ class TaskRow(ctk.CTkFrame):
             checkmark_color="#FFFFFF",
             command=self._toggle,
         )
-        self.checkbox.grid(row=0, column=0, sticky="n", padx=(4, 9), pady=(3, 0))
+        self.checkbox.grid(row=0, column=1, sticky="n", padx=(2, 7), pady=(3, 0))
 
         self.label = ctk.CTkLabel(
             self,
@@ -78,24 +93,47 @@ class TaskRow(ctk.CTkFrame):
             anchor="w",
             justify="left",
             wraplength=wrap,
-            font=_task_font(done),
+            font=_task_font(done, self._font_size),
             text_color=self._color,
         )
-        self.label.grid(row=0, column=1, sticky="w", pady=1)
+        self.label.grid(row=0, column=2, sticky="ew", pady=2)
+        self.label.bind("<Double-Button-1>", self._start_edit)
 
         self.delete_button = IconButton(
-            self, "trash", self._delete, size=22, bg=COLORS["bg"],
-            fg=COLORS["text_faint"],
+            self, "trash", self._delete, size=20, bg=COLORS["bg"],
+            fg=COLORS["text_faint"], tooltip="Delete task",
         )
-        self.delete_button.grid(row=0, column=2, sticky="ne", padx=(4, 2))
+        self.delete_button.grid(row=0, column=3, sticky="ne", padx=(4, 2), pady=(2, 0))
 
-        # Fade the text in on the next tick, when the row is already laid out.
-        self.after(10, lambda: self._animate_color(self._target_color, self.FADE_MS))
+        if animate_in:
+            self.after(10, lambda: self._animate_color(self._target_color, self.FADE_MS))
 
-    # ------------------------------------------------------------- animation
+    def refresh_theme(self, font_size: Optional[int] = None) -> None:
+        if font_size is not None:
+            self._font_size = font_size
+        done = bool(self.task.get("done"))
+        self._target_color = COLORS["text_faint"] if done else COLORS["text"]
+        self._color = self._target_color
+        self.configure(fg_color=COLORS["bg"])
+        self.checkbox.configure(
+            border_color=COLORS["text_faint"],
+            fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+        )
+        self.label.configure(
+            font=_task_font(done, self._font_size),
+            text_color=self._target_color,
+        )
+        self.star_button.refresh_theme(
+            bg=COLORS["bg"],
+            fg=COLORS["text_faint"],
+            active_fg=COLORS.get("warning", COLORS["accent"]),
+        )
+        self.delete_button.refresh_theme(bg=COLORS["bg"], fg=COLORS["text_faint"])
+
     def set_wraplength(self, wrap: int) -> None:
         try:
-            self.label.configure(wraplength=max(120, int(wrap)))
+            self.label.configure(wraplength=max(110, int(wrap)))
         except tk.TclError:
             pass
 
@@ -130,11 +168,66 @@ class TaskRow(ctk.CTkFrame):
         done = bool(self.var.get())
         self.store.set_task_done(str(self.task.get("id")), done)
         self.task["done"] = done
-        # Update in place instead of rebuilding the list: the checkbox that fired
-        # this callback must not be destroyed while it is handling the event.
-        self.label.configure(font=_task_font(done))
+        self.label.configure(font=_task_font(done, self._font_size))
         self._animate_color(COLORS["text_faint"] if done else COLORS["text"])
         self._on_changed()
+
+    def _toggle_priority(self) -> None:
+        new_val = self.store.toggle_task_priority(str(self.task.get("id")))
+        if new_val is not None:
+            self.task["priority"] = new_val
+            self.star_button.set_active(new_val > 0)
+            self._on_changed()
+
+    def _start_edit(self, _event=None) -> None:
+        if self._edit_entry is not None:
+            return
+        self.label.grid_remove()
+        entry = ctk.CTkEntry(
+            self,
+            fg_color=COLORS["surface"],
+            border_color=COLORS["accent"],
+            border_width=1,
+            corner_radius=6,
+            height=24,
+            text_color=COLORS["text"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=self._font_size),
+        )
+        entry.insert(0, str(self.task.get("text", "")))
+        entry.grid(row=0, column=2, sticky="ew", pady=1)
+        entry.focus_set()
+        entry.select_range(0, "end")
+        entry.bind("<Return>", lambda _e: self._commit_edit())
+        entry.bind("<Escape>", lambda _e: self._cancel_edit())
+        entry.bind("<FocusOut>", lambda _e: self._commit_edit())
+        self._edit_entry = entry
+
+    def _commit_edit(self) -> None:
+        if self._edit_entry is None:
+            return
+        entry = self._edit_entry
+        self._edit_entry = None
+        new_text = entry.get().strip()
+        try:
+            entry.destroy()
+        except tk.TclError:
+            pass
+        if new_text and self.store.update_task_text(str(self.task.get("id")), new_text):
+            self.task["text"] = new_text
+            self.label.configure(text=new_text)
+            self._on_changed()
+        self.label.grid()
+
+    def _cancel_edit(self) -> None:
+        if self._edit_entry is None:
+            return
+        entry = self._edit_entry
+        self._edit_entry = None
+        try:
+            entry.destroy()
+        except tk.TclError:
+            pass
+        self.label.grid()
 
     def _delete(self) -> None:
         self.store.delete_task(str(self.task.get("id")))
@@ -142,11 +235,17 @@ class TaskRow(ctk.CTkFrame):
 
 
 class TaskList(ctk.CTkScrollableFrame):
-    """Scrollable checklist bound to a :class:`Store`."""
+    """Scrollable checklist bound to a :class:`Store`, supporting filters and search."""
 
-    def __init__(self, master: tk.Misc, store: Store,
-                 on_change: Optional[Callable[[], None]] = None,
-                 wraplength: int = 228, **kwargs) -> None:
+    def __init__(
+        self,
+        master: tk.Misc,
+        store: Store,
+        on_change: Optional[Callable[[], None]] = None,
+        wraplength: int = 210,
+        font_size: int = 13,
+        **kwargs,
+    ) -> None:
         super().__init__(
             master,
             fg_color=COLORS["bg"],
@@ -157,34 +256,100 @@ class TaskList(ctk.CTkScrollableFrame):
         )
         self.store = store
         self._wrap = wraplength
+        self._font_size = font_size
+        self._filter = store.settings.get("task_filter", "all")
+        self._search = ""
         self._on_change = on_change or (lambda: None)
-        self.rebuild()
+        self.rebuild(animate=True)
 
-    # ------------------------------------------------------------------ render
-    def rebuild(self) -> None:
+    def refresh_theme(self, font_size: Optional[int] = None) -> None:
+        if font_size is not None:
+            self._font_size = font_size
+        self.configure(
+            fg_color=COLORS["bg"],
+            scrollbar_button_color=COLORS["surface"],
+            scrollbar_button_hover_color=COLORS["surface_hover"],
+        )
+        for child in self.winfo_children():
+            if isinstance(child, TaskRow):
+                child.refresh_theme(font_size=self._font_size)
+            elif isinstance(child, ctk.CTkLabel):
+                child.configure(text_color=COLORS["text_faint"])
+
+    def set_filter(self, mode: str) -> None:
+        if mode not in ("all", "active", "done"):
+            mode = "all"
+        if mode != self._filter:
+            self._filter = mode
+            self.store.settings["task_filter"] = mode
+            self.store.touch()
+            self.rebuild(animate=False)
+
+    def set_search(self, query: str) -> int:
+        self._search = (query or "").strip().lower()
+        self.rebuild(animate=False)
+        return len(self._visible_tasks())
+
+    def _visible_tasks(self) -> List[Dict[str, Any]]:
+        tasks = self.store.tasks
+        # Sort starred tasks lightly to the top of uncompleted items when viewing all/active,
+        # while preserving relative creation/manual order within each group.
+        ordered = sorted(
+            tasks,
+            key=lambda t: (bool(t.get("done")), 0 if int(t.get("priority", 0)) > 0 else 1),
+        )
+        result: List[Dict[str, Any]] = []
+        for t in ordered:
+            done = bool(t.get("done"))
+            if self._filter == "active" and done:
+                continue
+            if self._filter == "done" and not done:
+                continue
+            if self._search and self._search not in str(t.get("text", "")).lower():
+                continue
+            result.append(t)
+        return result
+
+    def rebuild(self, animate: bool = False) -> None:
         for child in self.winfo_children():
             child.destroy()
 
-        tasks = self.store.tasks
+        tasks = self._visible_tasks()
         if not tasks:
+            if not self.store.tasks:
+                msg = "No tasks yet.\nType above and press Enter.\nTip: start with '! ' for priority."
+            elif self._search:
+                msg = "No tasks match your search."
+            elif self._filter == "active":
+                msg = "All tasks completed!"
+            else:
+                msg = "No completed tasks yet."
             hint = ctk.CTkLabel(
                 self,
-                text="No tasks yet.\nType above and press Enter.",
+                text=msg,
                 text_color=COLORS["text_faint"],
                 justify="left",
                 anchor="w",
                 font=ctk.CTkFont(family=FONT_FAMILY, size=12),
             )
-            hint.pack(anchor="w", padx=8, pady=12)
+            hint.pack(anchor="w", padx=10, pady=14)
         else:
             for task in tasks:
-                row = TaskRow(self, task, self.store, self._row_changed, self._row_deleted)
+                row = TaskRow(
+                    self,
+                    task,
+                    self.store,
+                    self._row_changed,
+                    self._row_deleted,
+                    font_size=self._font_size,
+                    animate_in=animate,
+                )
                 row.pack(fill="x", padx=2, pady=1)
         self._on_change()
 
     def set_wraplength(self, wrap: int) -> None:
         """Fit the task text to the current window width."""
-        wrap = max(120, int(wrap))
+        wrap = max(110, int(wrap))
         if wrap == self._wrap:
             return
         self._wrap = wrap
@@ -194,22 +359,22 @@ class TaskList(ctk.CTkScrollableFrame):
 
     def _row_changed(self) -> None:
         self._on_change()
+        if self._filter != "all":
+            self.after(220, lambda: self.rebuild(animate=False))
 
     def _row_deleted(self) -> None:
         self._on_change()
-        # Rebuild on the next idle tick: the delete button is mid-callback here.
-        self.after(10, self.rebuild)
+        self.after(10, lambda: self.rebuild(animate=False))
 
-    # ----------------------------------------------------------------- actions
     def add(self, text: str) -> bool:
         """Add a task; returns True when something was actually added."""
         if self.store.add_task(text) is None:
             return False
-        self.rebuild()
+        self.rebuild(animate=True)
         return True
 
     def clear_completed(self) -> int:
         removed = self.store.clear_completed()
         if removed:
-            self.rebuild()
+            self.rebuild(animate=False)
         return removed

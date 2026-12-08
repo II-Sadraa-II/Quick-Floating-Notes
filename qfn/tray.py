@@ -10,7 +10,8 @@ import threading
 import traceback
 from typing import Any, Callable, Optional
 
-from .config import APP_NAME, COLORS, HOTKEY, HOTKEY_FALLBACK
+from .config import APP_NAME, COLORS, HOTKEY, HOTKEY_FALLBACK, data_dir, theme_keys, theme_label
+from .platform_utils import open_folder
 
 
 def _build_tray_image():
@@ -47,15 +48,42 @@ class TrayController:
             return False
 
         try:
+            theme_items = [
+                pystray.MenuItem(
+                    theme_label(key),
+                    lambda _icon, _item, k=key: self._post(self.app.set_theme, k),
+                    checked=lambda _item, k=key: getattr(self.app, "theme_key", "") == k,
+                    radio=True,
+                )
+                for key in theme_keys()
+            ]
             menu = pystray.Menu(
-                pystray.MenuItem("Show / hide", lambda *_: self._post(self.app.toggle_visibility),
-                                 default=True),
+                pystray.MenuItem(
+                    "Show / hide",
+                    lambda *_: self._post(self.app.toggle_visibility),
+                    default=True,
+                ),
+                pystray.MenuItem(
+                    "Command palette",
+                    lambda *_: self._post(self.app.open_palette_from_tray),
+                ),
+                pystray.Menu.SEPARATOR,
                 pystray.MenuItem(
                     "Always on top",
                     lambda *_: self._post(self.app.toggle_pin),
-                    checked=lambda item: bool(getattr(self.app, "pinned", False)),
+                    checked=lambda _item: bool(getattr(self.app, "pinned", False)),
                 ),
+                pystray.MenuItem(
+                    "Ghost mode (click-through)",
+                    lambda *_: self._post(self.app.toggle_ghost_mode),
+                    checked=lambda _item: bool(getattr(self.app, "ghost_mode", False)),
+                ),
+                pystray.MenuItem("Theme", pystray.Menu(*theme_items)),
                 pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    "Open data folder",
+                    lambda *_: open_folder(data_dir()),
+                ),
                 pystray.MenuItem("Quit", lambda *_: self._post(self.app.quit_app)),
             )
             self._icon = pystray.Icon("quick_floating_notes", _build_tray_image(), self.title, menu)
@@ -67,6 +95,14 @@ class TrayController:
             self.error = f"tray icon failed to start ({exc})"
             return False
 
+    def refresh_icon(self) -> None:
+        """Redraw the tray icon after a theme change."""
+        if self._icon is not None and self.available:
+            try:
+                self._icon.icon = _build_tray_image()
+            except Exception:
+                pass
+
     def _run(self) -> None:
         try:
             self._icon.run()
@@ -74,9 +110,9 @@ class TrayController:
             traceback.print_exc()
             self.available = False
 
-    def _post(self, function: Callable[..., None]) -> None:
+    def _post(self, function: Callable[..., None], *args: Any) -> None:
         try:
-            self.app.post(function)
+            self.app.post(function, *args)
         except Exception:
             traceback.print_exc()
 
@@ -91,46 +127,52 @@ class TrayController:
 
 
 class HotkeyManager:
-    """Registers the global show/hide hotkey, with a fallback combination.
-
-    The ``keyboard`` library installs a low-level keyboard hook. It can fail
-    (another app owns the combination, a locked-down machine blocks the hook,
-    or Linux without root); in that case the tray icon remains the way in.
-    """
+    """Registers the global show/hide hotkey, with a fallback combination."""
 
     def __init__(
         self,
         callback: Callable[[], None],
         hotkey: str = HOTKEY,
         fallback: str = HOTKEY_FALLBACK,
+        extra_hotkeys: Optional[dict] = None,
     ) -> None:
         self.callback = callback
         self.hotkey = hotkey
         self.fallback = fallback
+        self.extra_hotkeys = extra_hotkeys or {}
         self.active_hotkey: Optional[str] = None
         self.error: Optional[str] = None
         self._module = None
 
     def start(self) -> bool:
         try:
-            import keyboard  # noqa: F401  (imported lazily so the app opens without it)
+            import keyboard  # noqa: F401
         except Exception as exc:
             self.error = f"hotkey needs the 'keyboard' package ({exc})"
             return False
 
         self._module = keyboard
+        registered = False
         for combination in (self.hotkey, self.fallback):
             try:
-                keyboard.add_hotkey(combination, self._fire, suppress=False)
+                keyboard.add_hotkey(combination, lambda: self._fire(self.callback), suppress=False)
                 self.active_hotkey = combination
-                return True
+                registered = True
+                break
             except Exception as exc:
                 self.error = f"{combination} could not be registered ({exc})"
-        return False
 
-    def _fire(self) -> None:
+        for combo, cb in self.extra_hotkeys.items():
+            try:
+                keyboard.add_hotkey(combo, lambda f=cb: self._fire(f), suppress=False)
+            except Exception:
+                pass
+
+        return registered
+
+    def _fire(self, fn: Callable[[], None]) -> None:
         try:
-            self.callback()
+            fn()
         except Exception:
             traceback.print_exc()
 

@@ -1,11 +1,11 @@
 # Quick Floating Notes
 
-A frameless, always-on-top scratchpad for Windows: one small dark window with free-form
-notes and a daily checklist. Nothing to save: every change is written to disk 500 ms after
-you stop typing.
+A frameless, always-on-top scratchpad for Windows: one sleek dark window with multi-page
+Markdown notes, a priority checklist, a `Ctrl+K` command palette, and live accent themes.
+Nothing to save: every change is written atomically to disk 500 ms after you stop typing.
 
 ```
-pip install customtkinter pystray pillow keyboard
+pip install -r requirements.txt
 python run.py
 ```
 
@@ -15,65 +15,59 @@ Use `launch.bat` (or `pythonw run.py`) for daily use: it starts the app without 
 
 | Area | Behaviour |
 | --- | --- |
-| Window | 320 x 380 to 410 x 580, frameless, dark (`#18181B` / `#27272A` / `#3F3F46`), drag it by the header bar |
-| Size | Header size button (4 dots) steps `Compact` (320 x 380) -> `Normal` (340 x 440) -> `Large` (410 x 580); the window grows around its centre and the choice is remembered |
-| Minimize | Header minimize button rolls the window up to its 56 px header bar; the same button (now a chevron) expands it again |
-| Motion | One tween engine drives every change: fade and slide in at start, fade out to the tray, animated size changes and collapse, a sliding tab pill, fading hover states and a toast that slides up |
-| Glow | A 1 px border around the window turns violet while the window has focus and stays dim violet while pinned, in the spirit of a tiling compositor |
-| Pin | Header pin button toggles always-on-top; it turns violet while pinned |
-| Tabs | `Notes` (free-form editor) and `Tasks` (checklist) |
-| Tasks | Type and press Enter. Click the box to complete (struck through and dimmed), the trash icon deletes one line, `Clear done` removes finished ones after a second confirming click |
-| Auto-save | A 500 ms debounce writes atomically to `%APPDATA%\QuickFloatingNotes\notes_data.json`; state loads on startup |
-| Opacity | Header slider, 70 % to 100 %, so you can read what is behind the window |
-| Copy | `Copy` puts the note (or the task list as `[x] item` lines) on the clipboard and shows `Copied!` |
-| Tray | The close button hides to the notification area; right-click the tray icon for Show/hide, Always on top and Quit |
-| Hotkey | `Ctrl+Shift+N` shows or hides the window from anywhere in Windows |
+| Window | Frameless dark window (`320x380` to `410x580` presets, plus free corner-grip resize), drag by the header bar with magnetic screen-edge snapping (hold `Alt` to bypass) |
+| Size | Header size button (4 dots) steps `Compact` -> `Normal` -> `Large` around its centre; dragging the bottom-right grip sets and remembers any custom size |
+| Minimize | Header minimize button (or double-clicking the header) rolls the window up into a 56 px summary bar; click again to expand |
+| Motion | One 60 fps tween engine drives every change: fade/slide intro, fade out to tray, animated resize/collapse, sliding tab pill, hover fades, and toast pills |
+| Glow & Themes | A 1 px Hyprland-style accent border glows on focus and tints Windows 11 DWM chrome; switch between 6 dark themes (`Hypr Violet`, `Cyber Cyan`, `Rosé Pine`, `Emerald`, `Amber Gold`, `OLED Pitch`) |
+| Command Palette | `Ctrl+K` (or `>_` button) opens a Raycast-style quick action bar to jump between notes, switch themes, export Markdown, toggle fonts, or run commands |
+| Multi-Note Pages | Note chip strip above the editor: click `+` (`Ctrl+N`) for a new note page, double-click a chip to rename inline, `×` to remove |
+| Markdown Editor | Live subtle syntax highlighting (`#` headings, `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `> quote`, `- [ ]` checkboxes, `Ctrl+Click` links), smart list continuation on `Enter`, `Ctrl+B`/`Ctrl+I`/`Ctrl+\`` formatting, `Ctrl+Enter` checkbox toggle, `Ctrl+Shift+D` timestamp, `Ctrl+=`/`Ctrl+-` font zoom, and monospace toggle |
+| Find & Filter | `Ctrl+F` opens an inline find bar in Notes (with match counter and next/prev) or filters Tasks live |
+| Tasks | Type and press `Enter` (prefix `! ` for priority). Star priority, double-click any task to edit inline, filter `All` / `Active` / `Done`, watch the 2 px completion progress bar, and `Clear done` with two-click safety |
+| Ghost Mode | `Ctrl+Shift+G` (or tray menu) toggles click-through overlay mode (`WS_EX_TRANSPARENT`) so notes stay visible without intercepting mouse clicks |
+| Auto-shade | Optional command-palette toggle to auto-collapse to the header bar on focus loss and expand on focus |
+| Auto-save | 500 ms debounce writes atomically to `%APPDATA%\QuickFloatingNotes\notes_data.json` (v1 files migrate automatically into v2) |
+| Opacity | Header slider, 45 % to 100 %, so you can read what is behind the window |
+| Copy & Export | `Copy` copies the active note or checklist (`[x] item`); Command Palette can export all notes + tasks as clean Markdown |
+| Tray & Hotkeys | `Ctrl+Shift+N` (`Ctrl+Alt+N` fallback) toggles the window; tray right-click menu adds Show/Hide, Command Palette, Always on Top, Ghost Mode, Theme switcher, Open Data Folder, and Quit |
 
-State carried across restarts: the note text, all tasks, the active tab, the pin state, the
-opacity, the window size preset and the window position.
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Shift+N` | Global show / hide window |
+| `Ctrl+Shift+G` | Global toggle Ghost click-through mode |
+| `Ctrl+K` | Open Command Palette |
+| `Ctrl+F` | Find in note / filter tasks |
+| `Ctrl+N` | Create new note page |
+| `Ctrl+Tab` | Switch between Notes and Tasks |
+| `Ctrl+Shift+P` | Toggle always-on-top pin |
+| `Ctrl+B` / `Ctrl+I` / ``Ctrl+` `` | Bold / Italic / Inline code in Notes |
+| `Ctrl+Enter` | Toggle `- [ ]` / `- [x]` on current line |
+| `Ctrl+Shift+D` | Insert current date & time |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom font size in / out / reset |
 
 ## Files
 
 ```
-run.py                  entry point (also holds the install/run instructions)
-requirements.txt        pinned dependencies
-launch.bat              starts it with pythonw, no console
-qfn/config.py           paths, palette, size presets, hotkey names
+run.py                  entry point
+requirements.txt        dependencies (customtkinter, pystray, Pillow, keyboard)
+launch.bat              starts with pythonw, no console
+qfn/config.py           paths, 6 dark themes, size presets, limits, hotkey names
 qfn/anim.py             tween engine: easing curves, colour blend, 60 fps tweens
-qfn/storage.py          JSON load/validate/atomic save with debounce
-qfn/app.py              the window: header, tabs, notes editor, footers, motion
-qfn/tasklist.py         the checklist widget (rows fade in)
-qfn/widgets.py          icon buttons (vector, no image assets), confirm button, toast
-qfn/tray.py             tray icon and global hotkey
-qfn/platform_utils.py   Windows-only niceties (rounded corners), all best-effort
+qfn/storage.py          v2 multi-note & task JSON load/migrate/validate/atomic save + export
+qfn/markdown.py         live Markdown tag highlighter, smart list continuation, URL clicks
+qfn/app.py              main window: header, note chips, editor, tasks, palette, shortcuts
+qfn/tasklist.py         checklist widget with priority stars, inline edit, filters
+qfn/widgets.py          vector icon buttons, tooltips, search bar, command palette, toast
+qfn/tray.py             dynamic themed tray icon, theme/ghost menus, global hotkeys
+qfn/platform_utils.py   multi-monitor bounds, Win11 rounded corners/DWM tint, Ghost mode
+tests/test_qfn.py       unit and GUI smoke test suite
 ```
 
-## Error handling
+## Running tests
 
-- **Missing file**: first run starts with an empty note; the file is created on the first save.
-- **Corrupted file**: the unreadable file is renamed to `notes_data.damaged-<timestamp>.json`
-  and the app starts empty instead of overwriting it. A toast tells you the backup name.
-- **Odd values in the file** (wrong types, an unknown tab, an opacity of `"high"`): each field is
-  cleaned individually, so one bad field never discards the rest.
-- **Write failure** (disk full, read-only profile): the footer shows `Not saved` in red and the
-  error is printed; the app keeps running so you can copy your text out.
-- **Hotkey taken**: it tries `Ctrl+Alt+N` next, and tells you which one it registered. If neither
-  works, the tray icon is still there.
-- **No tray icon** (missing `pystray`/`Pillow`): the close button quits the app rather than hiding
-  a window you could never get back.
-
-## Notes and limits
-
-- Animations are short Tk ``after`` tweens, not a compositor: the window resize is real, so a
-  very slow machine may show a few dropped frames while it grows. The result is still smooth
-  because every frame is time-based, not step-based.
-- The accent border is a 1 px strip of colour, not a blur; Tk cannot blur what is behind a window.
-- The window is `overrideredirect`, so it has no taskbar entry by design. Always reach it through
-  the tray icon or the hotkey; if both are unavailable the app quits instead of hiding.
-- Rounded corners rely on the Windows 11 DWM corner preference. On Windows 10, or if your build
-  ignores it for borderless windows, the window is a clean square.
-- `keyboard` installs a low-level keyboard hook. It needs no admin rights to read your keys, but
-  it cannot receive the hotkey while an elevated app has focus. Windows may also block it when
-  another program owns the same combination.
-- Text is plain: no Markdown rendering, no sync, no multiple notes. Storage is one local JSON file
-  you can read, back up or edit.
+```
+python -m unittest discover -s tests -v
+```
