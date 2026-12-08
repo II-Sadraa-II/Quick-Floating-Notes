@@ -37,6 +37,15 @@ def ease_out_cubic(t: float) -> float:
     return 1.0 - (1.0 - t) ** 3
 
 
+def ease_out_quart(t: float) -> float:
+    """Silky deceleration curve with zero overshoot jitter."""
+    return 1.0 - (1.0 - t) ** 4
+
+
+def ease_out_expo(t: float) -> float:
+    return 1.0 if t >= 1.0 else 1.0 - 2.0 ** (-10.0 * t)
+
+
 def ease_out_gentle(t: float) -> float:
     """A slightly flatter out-curve: good for resizing a whole window."""
     return 1.0 - (1.0 - t) ** 2.4
