@@ -10,7 +10,6 @@ footer   : live save indicator dot, word/task stats, opacity badge, Find, Copy, 
 
 from __future__ import annotations
 
-import math
 import queue
 import time
 import tkinter as tk
@@ -1281,12 +1280,10 @@ class QuickNotesApp(ctk.CTk):
         }
 
     def set_theme(self, key: str) -> None:
-        old_mode = theme_mode(self.theme_key)
         old_colors = dict(COLORS)
         resolved = apply_theme(key)
         new_colors = dict(COLORS)
         self.theme_key = resolved
-        new_mode = theme_mode(resolved)
 
         self.store.settings["theme"] = resolved
         self.store.touch()
@@ -1294,94 +1291,83 @@ class QuickNotesApp(ctk.CTk):
         if self._theme_tween is not None:
             self._theme_tween.cancel()
             self._theme_tween = None
+        if self._alpha_tween is not None:
+            self._alpha_tween.cancel()
+            self._alpha_tween = None
         if self._glow_tween is not None:
             self._glow_tween.cancel()
             self._glow_tween = None
 
         if self._tray is not None:
             self._tray.refresh_icon()
-        self._toast.show(f"Theme: {theme_label(resolved)}", ms=1300)
 
-        # If all colors are identical, nothing to animate
         if old_colors == new_colors:
             self._refresh_all_themes()
+            self._toast.show(f"Theme: {theme_label(resolved)}", ms=1300)
             return
 
-        mid_applied = {"done": False}
-        base_alpha = self._opacity
-        focused = self.focus_get() is not None
+        # True two-phase fade transition: smooth fade-out -> silent swap -> silky fade-in.
+        # Avoids calling ctk.set_appearance_mode() after startup so Dark <-> Light never flashes black.
+        start_alpha = self._alpha
+        dip_alpha = min(self._opacity * 0.16, 0.14)
+        mid_accent = mix(old_colors["accent"], new_colors["accent"], 0.55)
+        old_glow = self._glow_color
 
-        def apply_mid_controls() -> None:
-            if new_mode != old_mode:
-                ctk.set_appearance_mode(new_mode)
-            apply_immersive_dark_mode(self, new_mode == "dark")
+        def start_fade_in() -> None:
+            COLORS.update(new_colors)
+            apply_immersive_dark_mode(self, theme_mode(resolved) == "dark")
             self._refresh_all_themes(animate_glow=False)
-
-        def frame(t: float) -> None:
-            # Smoothly interpolate key visible surfaces at 60fps
-            bg = mix(old_colors["bg"], new_colors["bg"], t)
-            card = mix(old_colors["surface_card"], new_colors["surface_card"], t)
-            surf = mix(old_colors["surface"], new_colors["surface"], t)
-            surf_h = mix(old_colors["surface_hover"], new_colors["surface_hover"], t)
-            acc = mix(old_colors["accent"], new_colors["accent"], t)
-            acc_soft = mix(old_colors["accent_soft"], new_colors["accent_soft"], t)
-            txt = mix(old_colors["text"], new_colors["text"], t)
-            txt_f = mix(old_colors["text_faint"], new_colors["text_faint"], t)
-            border = mix(old_colors["border"], new_colors["border"], t)
-
-            # Subtle 10% glass breath (never darkens/flashes, just melts smoothly)
-            breath = base_alpha * (1.0 - 0.10 * math.sin(math.pi * min(1.0, t)))
-            self._set_alpha(breath)
-
-            # Temporarily set blended palette only for _tabs/_theme_button paint, then restore new_colors
-            COLORS.update({
-                "bg": bg, "surface": surf, "surface_card": card,
-                "surface_hover": surf_h, "accent": acc, "accent_soft": acc_soft,
-                "text": txt, "text_faint": txt_f, "border": border,
-            })
-
+            self._toast.show(f"Theme: {theme_label(resolved)}", ms=1300)
             try:
-                tk.Tk.configure(self, bg=bg)
-                for f in (
-                    self._header, self._controls, self._body,
-                    self._notes_view, self._tasks_view, self._note_bar,
-                    self._note_chips_frame, self._filter_bar,
-                    self._notes_footer, self._status_wrap,
-                    self._tasks_entry_row, self._tasks_footer,
-                ):
-                    f.configure(fg_color=bg)
-                inner = getattr(self._editor, "_textbox", None)
-                if inner is not None:
-                    inner.configure(bg=card, fg=txt, insertbackground=txt)
-                self._tabs.refresh_theme()
-                self._theme_button.refresh_theme(bg=bg, fg=acc, active_fg=acc)
-                self._hairline_wrap.configure(fg_color=border)
-                self._progress_fill.configure(fg_color=acc)
-                self._collapsed_badge.configure(bg=bg, fg=txt_f)
-
-                target_edge = acc if focused else (acc_soft if self.pinned else border)
-                self._glow_color = target_edge
-                for edge in self._edges:
-                    edge.configure(bg=target_edge)
+                self.update_idletasks()
             except tk.TclError:
                 pass
-            finally:
-                COLORS.update(new_colors)
 
-            if not mid_applied["done"] and t >= 0.45:
-                mid_applied["done"] = True
-                apply_mid_controls()
+            target_glow = COLORS["accent"] if self.focus_get() is not None else self._resting_glow()
 
-        def done() -> None:
-            self._theme_tween = None
-            COLORS.update(new_colors)
-            self._set_alpha(base_alpha)
-            if not mid_applied["done"]:
-                apply_mid_controls()
-            else:
-                self._refresh_all_themes(animate_glow=False)
+            def in_frame(t: float) -> None:
+                a = lerp(dip_alpha, self._opacity, t)
+                self._alpha = a
+                self._set_alpha(a)
+                col = mix(mid_accent, target_glow, t)
+                self._glow_color = col
+                for edge in self._edges:
+                    try:
+                        edge.configure(bg=col)
+                    except tk.TclError:
+                        pass
 
-        self._theme_tween = Tween(self, 280, frame, done, ease=ease_out_quart)
+            def in_done() -> None:
+                self._theme_tween = None
+                self._alpha = self._opacity
+                self._set_alpha(self._opacity)
+                self._glow_color = target_glow
+                for edge in self._edges:
+                    try:
+                        edge.configure(bg=target_glow)
+                    except tk.TclError:
+                        pass
+                apply_dwm_border_color(self, target_glow)
+
+            self._theme_tween = Tween(self, 220, in_frame, in_done, ease=ease_out_quart)
+
+        if start_alpha <= dip_alpha + 0.03:
+            start_fade_in()
+            return
+
+        def out_frame(t: float) -> None:
+            a = lerp(start_alpha, dip_alpha, t)
+            self._alpha = a
+            self._set_alpha(a)
+            col = mix(old_glow, mid_accent, t)
+            self._glow_color = col
+            for edge in self._edges:
+                try:
+                    edge.configure(bg=col)
+                except tk.TclError:
+                    pass
+
+        self._theme_tween = Tween(self, 120, out_frame, start_fade_in, ease=ease_out_quart)
 
     def _refresh_all_themes(self, animate_glow: bool = True) -> None:
         self.configure(fg_color=COLORS["bg"])
