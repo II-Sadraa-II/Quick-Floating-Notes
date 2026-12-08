@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import customtkinter as ctk
 
-from .anim import Tween, clamp, ease_out_back, ease_out_cubic, ease_out_gentle, lerp, mix
+from .anim import Tween, clamp, ease_out_cubic, ease_out_quart, lerp, mix
 from .config import (
     APP_NAME,
     COLLAPSED_HEIGHT,
@@ -134,6 +134,9 @@ class QuickNotesApp(ctk.CTk):
         self._progress_tween: Optional[Tween] = None
         self._md_job: Optional[str] = None
         self._shade_job: Optional[str] = None
+        self._type_glow_job: Optional[str] = None
+        self._type_glow_tween: Optional[Tween] = None
+        self._editor_border_color = COLORS["border"]
         self._glow_color = COLORS["border"]
         self._progress_ratio = 0.0
         self._last_task_done = -1
@@ -220,12 +223,13 @@ class QuickNotesApp(ctk.CTk):
         )
         self._tabs.grid(row=0, column=0, sticky="w", pady=7)
 
-        # Collapsed summary pill shown only while rolled up
-        self._collapsed_badge = ctk.CTkLabel(
+        # Collapsed summary pill shown only while rolled up (native tk.Label avoids CTk resize flash)
+        self._collapsed_badge = tk.Label(
             self._header,
             text="",
-            text_color=COLORS["text_faint"],
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            bg=COLORS["bg"],
+            fg=COLORS["text_faint"],
+            font=(FONT_FAMILY, 10),
             anchor="center",
         )
 
@@ -816,8 +820,8 @@ class QuickNotesApp(ctk.CTk):
         return x, y
 
     def _animate_geometry(self, width: int, height: int, x: Optional[float] = None,
-                          y: Optional[float] = None, duration: int = 260,
-                          ease: Callable[[float], float] = ease_out_gentle,
+                          y: Optional[float] = None, duration: int = 210,
+                          ease: Callable[[float], float] = ease_out_quart,
                           on_done: Optional[Callable[[], None]] = None) -> None:
         try:
             scale = self._win_scale()
@@ -834,16 +838,23 @@ class QuickNotesApp(ctk.CTk):
 
         def frame(t: float) -> None:
             try:
-                cw = max(MIN_WINDOW_WIDTH, round(lerp(start_w, width, t)))
-                ch = max(COLLAPSED_HEIGHT, round(lerp(start_h, height, t)))
-                cx = round(lerp(start_x, target_x, t))
-                cy = round(lerp(start_y, target_y, t))
-                self.geometry(f"{cw}x{ch}+{cx}+{cy}")
+                cw = max(MIN_WINDOW_WIDTH, lerp(start_w, width, t))
+                ch = max(COLLAPSED_HEIGHT, lerp(start_h, height, t))
+                cx = lerp(start_x, target_x, t)
+                cy = lerp(start_y, target_y, t)
+                tk.Tk.geometry(
+                    self,
+                    f"{round(cw * scale)}x{round(ch * scale)}+{round(cx * scale)}+{round(cy * scale)}",
+                )
             except tk.TclError:
                 pass
 
         def done() -> None:
             self._geom_tween = None
+            try:
+                self.geometry(f"{width}x{height}+{round(target_x)}+{round(target_y)}")
+            except tk.TclError:
+                pass
             if on_done is not None:
                 try:
                     on_done()
@@ -856,29 +867,30 @@ class QuickNotesApp(ctk.CTk):
         try:
             self.update_idletasks()
             scale = self._win_scale()
-            x = round(self.winfo_x() / scale)
-            y = round(self.winfo_y() / scale)
+            px = self.winfo_x()
+            py = self.winfo_y()
         except tk.TclError:
             return
         self._alpha = 0.0
         self._set_alpha(0.0)
-        self._fade_alpha(self._opacity, 280)
+        self._fade_alpha(self._opacity, 240)
 
-        # Accent edge pulse at startup
         self._glow_color = COLORS["accent"]
         for edge in self._edges:
             edge.configure(bg=COLORS["accent"])
-        self.after(260, lambda: self._animate_glow(
-            COLORS["accent"] if self.focus_get() is not None else self._resting_glow(), 340
+        self.after(220, lambda: self._animate_glow(
+            COLORS["accent"] if self.focus_get() is not None else self._resting_glow(), 300
         ))
+
+        offset = round(16 * scale)
 
         def frame(t: float) -> None:
             try:
-                self.geometry(f"+{x}+{round(y + (1.0 - t) * 18)}")
+                tk.Tk.geometry(self, f"+{px}+{round(py + (1.0 - t) * offset)}")
             except tk.TclError:
                 pass
 
-        Tween(self, 310, frame, ease=ease_out_back)
+        Tween(self, 260, frame, ease=ease_out_quart)
 
     # ---------------------------------------------- drag + magnetic snap
     def _start_drag(self, event: tk.Event) -> None:
@@ -1067,6 +1079,7 @@ class QuickNotesApp(ctk.CTk):
         self._rebuild_note_chips()
 
     def _load_active_note_into_editor(self) -> None:
+        self._md.clear_ink()
         self._editor.delete("1.0", "end")
         self._editor.insert("1.0", self.store.notes)
         self._md.highlight()
@@ -1181,7 +1194,7 @@ class QuickNotesApp(ctk.CTk):
             self._refresh_task_layout()
             self._rebuild_note_chips()
 
-        self._animate_geometry(width, height, x, y, 280, ease=ease_out_back, on_done=after_morph)
+        self._animate_geometry(width, height, x, y, 220, ease=ease_out_quart, on_done=after_morph)
 
     def _refresh_task_layout(self) -> None:
         try:
@@ -1211,7 +1224,7 @@ class QuickNotesApp(ctk.CTk):
         self._update_collapsed_badge()
         self._collapsed_badge.grid(row=0, column=1, sticky="ew", padx=6)
         lw, _lh = self._logical_size()
-        self._animate_geometry(lw, self._collapsed_logical_height(), duration=240, ease=ease_out_cubic)
+        self._animate_geometry(lw, self._collapsed_logical_height(), duration=180, ease=ease_out_quart)
 
     def expand_window(self) -> None:
         if not self._collapsed:
@@ -1219,13 +1232,19 @@ class QuickNotesApp(ctk.CTk):
         self._collapsed = False
         self._minimize_button.set_icon("minimize")
         self._collapsed_badge.grid_remove()
-        self._hairline_wrap.grid()
-        self._body.grid()
-        self._grip.place(relx=1.0, rely=1.0, x=-3, y=-3, anchor="se")
-        tk.Misc.lift(self._grip)
         width, height = self._current_target_size()
+
+        def reveal_body() -> None:
+            if self._collapsed:
+                return
+            self._hairline_wrap.grid()
+            self._body.grid()
+            self._grip.place(relx=1.0, rely=1.0, x=-3, y=-3, anchor="se")
+            tk.Misc.lift(self._grip)
+            self._refresh_task_layout()
+
         self._animate_geometry(
-            width, height, duration=280, ease=ease_out_back, on_done=self._refresh_task_layout
+            width, height, duration=190, ease=ease_out_quart, on_done=reveal_body
         )
 
     def _update_collapsed_badge(self) -> None:
@@ -1260,9 +1279,13 @@ class QuickNotesApp(ctk.CTk):
         }
 
     def set_theme(self, key: str) -> None:
+        old_mode = theme_mode(self.theme_key)
         resolved = apply_theme(key)
         self.theme_key = resolved
-        ctk.set_appearance_mode(theme_mode(resolved))
+        new_mode = theme_mode(resolved)
+        # Only call set_appearance_mode when switching dark <-> light to avoid CTk full-tree black flash
+        if new_mode != old_mode:
+            ctk.set_appearance_mode(new_mode)
         self.store.settings["theme"] = resolved
         self.store.touch()
         self._refresh_all_themes()
@@ -1293,9 +1316,10 @@ class QuickNotesApp(ctk.CTk):
 
         self._hairline_wrap.configure(fg_color=COLORS["border"])
         self._progress_fill.configure(fg_color=COLORS["accent"])
-        self._collapsed_badge.configure(text_color=COLORS["text_faint"])
+        self._collapsed_badge.configure(bg=COLORS["bg"], fg=COLORS["text_faint"])
 
         card_bg = COLORS.get("surface_card", COLORS["bg"])
+        self._editor_border_color = COLORS["border"]
         self._editor.configure(
             fg_color=card_bg,
             border_color=COLORS["border"],
@@ -1598,8 +1622,39 @@ class QuickNotesApp(ctk.CTk):
             self.store.notes = text
             self._status_dot.configure(text_color=COLORS["warning"])
             self._set_notes_status("Saving…")
+            self._pulse_typing_border()
         self._update_placeholder()
         self._schedule_md_highlight()
+
+    def _pulse_typing_border(self) -> None:
+        target = mix(COLORS["border"], COLORS["accent"], 0.40)
+        if self._editor_border_color != target:
+            self._animate_editor_border(target, 110)
+        if self._type_glow_job is not None:
+            try:
+                self.after_cancel(self._type_glow_job)
+            except Exception:
+                pass
+        self._type_glow_job = self.after(
+            520, lambda: self._animate_editor_border(COLORS["border"], 260)
+        )
+
+    def _animate_editor_border(self, target: str, duration: int) -> None:
+        start = self._editor_border_color
+        if start == target:
+            return
+        if self._type_glow_tween is not None:
+            self._type_glow_tween.cancel()
+
+        def frame(t: float) -> None:
+            col = mix(start, target, t)
+            self._editor_border_color = col
+            try:
+                self._editor.configure(border_color=col)
+            except tk.TclError:
+                pass
+
+        self._type_glow_tween = Tween(self, duration, frame, ease=ease_out_quart)
 
     def _schedule_md_highlight(self) -> None:
         if self._md_job is not None:
@@ -1702,6 +1757,7 @@ class QuickNotesApp(ctk.CTk):
 
     # ----------------------------------------------------------------- clear
     def clear_notes(self) -> None:
+        self._md.clear_ink()
         self._editor.delete("1.0", "end")
         self.store.notes = ""
         self._md.highlight()
@@ -1803,8 +1859,15 @@ class QuickNotesApp(ctk.CTk):
     def quit_app(self) -> None:
         if self.ghost_mode:
             set_click_through(self, False)
+        self._md.clear_ink()
         self._persist_all()
-        for tween in (self._geom_tween, self._alpha_tween, self._glow_tween, self._progress_tween):
+        for tween in (
+            self._geom_tween,
+            self._alpha_tween,
+            self._glow_tween,
+            self._progress_tween,
+            self._type_glow_tween,
+        ):
             if tween is not None:
                 tween.cancel()
         if self._hotkey is not None:

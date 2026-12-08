@@ -9,7 +9,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import customtkinter as ctk
 
-from .anim import Tween, ease_out_back, ease_out_cubic, ease_out_quad, lerp, mix
+from PIL import Image, ImageDraw, ImageTk
+
+from .anim import Tween, clamp, ease_out_cubic, ease_out_quad, ease_out_quart, lerp, mix
 from .config import (
     COLORS,
     FONT_FAMILY,
@@ -287,8 +289,10 @@ class IconButton(tk.Label):
 
 
 # ------------------------------------------------------------- SegmentedTabs
-class SegmentedTabs(ctk.CTkFrame):
-    """Animated segmented tab control where the active pill truly slides across."""
+class SegmentedTabs(tk.Canvas):
+    """Anti-aliased 4x-SSAA segmented tab control with a silky sliding pill."""
+
+    SSAA = 4
 
     def __init__(
         self,
@@ -299,35 +303,29 @@ class SegmentedTabs(ctk.CTkFrame):
         width: int = 114,
         height: int = 30,
     ) -> None:
-        super().__init__(
-            master, fg_color=COLORS["surface"], corner_radius=9, width=width, height=height
-        )
-        self.pack_propagate(False)
-        self._items = items
-        self._on_select = on_select
-        self._width = width
-        self._height = height
-        self._active_idx = 0
-        self._pos = 0.0  # continuous 0.0 .. len(items)-1
-        self._tween: Optional[Tween] = None
-        self._hover_idx: Optional[int] = None
-
         scale = _widget_scale(master)
         self._cw = max(80, round(width * scale))
         self._ch = max(24, round(height * scale))
-        self._canvas = tk.Canvas(
-            self,
+        super().__init__(
+            master,
             width=self._cw,
             height=self._ch,
-            bg=COLORS["surface"],
+            bg=COLORS["bg"],
             bd=0,
             highlightthickness=0,
             cursor="hand2",
         )
-        self._canvas.pack(fill="both", expand=True)
-        self._canvas.bind("<ButtonRelease-1>", self._on_click)
-        self._canvas.bind("<Motion>", self._on_motion)
-        self._canvas.bind("<Leave>", self._on_leave)
+        self._items = items
+        self._on_select = on_select
+        self._active_idx = 0
+        self._pos = 0.0
+        self._tween: Optional[Tween] = None
+        self._hover_idx: Optional[int] = None
+        self._bg_photo: Optional[ImageTk.PhotoImage] = None
+
+        self.bind("<ButtonRelease-1>", self._on_click)
+        self.bind("<Motion>", self._on_motion)
+        self.bind("<Leave>", self._on_leave)
         self._paint()
 
     def set_active(self, key: str, animate: bool = True) -> None:
@@ -346,7 +344,7 @@ class SegmentedTabs(ctk.CTkFrame):
             self._tween.cancel()
 
         def frame(t: float) -> None:
-            self._pos = lerp(start, target, t)
+            self._pos = clamp(lerp(start, target, t), 0.0, float(len(self._items) - 1))
             self._paint()
 
         def done() -> None:
@@ -354,67 +352,67 @@ class SegmentedTabs(ctk.CTkFrame):
             self._pos = target
             self._paint()
 
-        self._tween = Tween(self, 240, frame, done, ease=ease_out_back)
+        self._tween = Tween(self, 200, frame, done, ease=ease_out_quart)
 
     def refresh_theme(self) -> None:
-        self.configure(fg_color=COLORS["surface"])
-        self._canvas.configure(bg=COLORS["surface"])
+        try:
+            self.configure(bg=COLORS["bg"])
+        except tk.TclError:
+            return
         self._paint()
 
+    @staticmethod
+    def _rgba(hex_c: str) -> Tuple[int, int, int, int]:
+        h = str(hex_c).strip().lstrip("#")
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 255)
+
     def _paint(self) -> None:
-        c = self._canvas
-        c.delete("all")
         n = max(1, len(self._items))
-        pad = 3
-        seg_w = (self._cw - pad * 2) / n
-        pill_x1 = pad + self._pos * seg_w
-        pill_x2 = pill_x1 + seg_w
-        pill_y1 = pad
-        pill_y2 = self._ch - pad
-        r = 6
+        s = self.SSAA
+        hi_w, hi_h = self._cw * s, self._ch * s
+        img = Image.new("RGBA", (hi_w, hi_h), self._rgba(COLORS["bg"]))
+        draw = ImageDraw.Draw(img)
 
-        # Outer rounded capsule
-        self._round_poly(c, 0, 0, self._cw, self._ch, 9, fill=COLORS["surface"])
+        # Outer capsule
+        draw.rounded_rectangle((0, 0, hi_w - 1, hi_h - 1), radius=9 * s, fill=self._rgba(COLORS["surface"]))
 
-        # Hover tint on inactive segment
+        pad = 3 * s
+        seg_w = (hi_w - pad * 2) / n
+
+        # Subtle hover highlight on inactive segment
         if self._hover_idx is not None and self._hover_idx != self._active_idx:
             hx1 = pad + self._hover_idx * seg_w
-            self._round_poly(
-                c, hx1, pill_y1, hx1 + seg_w, pill_y2, r,
-                fill=mix(COLORS["surface"], COLORS["surface_hover"], 0.45),
+            hover_col = mix(COLORS["surface"], COLORS["surface_hover"], 0.45)
+            draw.rounded_rectangle(
+                (hx1, pad, hx1 + seg_w, hi_h - pad),
+                radius=7 * s,
+                fill=self._rgba(hover_col),
             )
 
-        # Sliding glowing pill
-        pill_color = mix(COLORS["surface_hover"], COLORS["accent_soft"], 0.35)
-        self._round_poly(
-            c, pill_x1, pill_y1, pill_x2, pill_y2, r,
-            fill=pill_color,
-            outline=COLORS["border"],
-            width=1,
+        # Sliding pill
+        px1 = pad + self._pos * seg_w
+        px2 = px1 + seg_w
+        pill_col = mix(COLORS["surface_hover"], COLORS["accent_soft"], 0.38)
+        draw.rounded_rectangle(
+            (px1, pad, px2, hi_h - pad),
+            radius=7 * s,
+            fill=self._rgba(pill_col),
         )
 
-        # Tab labels with smooth interpolated text color
+        down = img.resize((self._cw, self._ch), Image.Resampling.LANCZOS)
+        photo = ImageTk.PhotoImage(down)
+        self._bg_photo = photo
+
+        self.delete("all")
+        self.create_image(0, 0, anchor="nw", image=photo)
+
+        c_seg = (self._cw - 6) / n
         for i, (_key, label) in enumerate(self._items):
-            cx = pad + (i + 0.5) * seg_w
+            cx = 3 + (i + 0.5) * c_seg
             cy = self._ch / 2.0
             closeness = max(0.0, 1.0 - abs(self._pos - i))
             txt_col = mix(COLORS["text_faint"], COLORS["text"], closeness)
-            c.create_text(
-                cx, cy,
-                text=label,
-                fill=txt_col,
-                font=(FONT_FAMILY, 10, "bold"),
-            )
-
-    @staticmethod
-    def _round_poly(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float,
-                    r: float, **kwargs) -> int:
-        pts = [
-            x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
-            x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
-            x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
-        ]
-        return canvas.create_polygon(pts, smooth=True, **kwargs)
+            self.create_text(cx, cy, text=label, fill=txt_col, font=(FONT_FAMILY, 10, "bold"))
 
     def _index_at(self, x: int) -> int:
         n = len(self._items)
@@ -568,14 +566,12 @@ class Toast:
             self._slide.cancel()
         start_y = self.HIDDEN_Y
         end_y = self.REST_Y
-        base = COLORS["surface_hover"]
-        text = COLORS["text"]
+        self._label.configure(text_color=COLORS["text"])
 
         def frame(t: float) -> None:
             self._place(lerp(start_y, end_y, t))
-            self._label.configure(text_color=mix(base, text, t))
 
-        self._slide = Tween(self._host, 240, frame, ease=ease_out_back)
+        self._slide = Tween(self._host, 200, frame, ease=ease_out_quart)
 
     def _hide(self) -> None:
         self._job = None
@@ -583,12 +579,9 @@ class Toast:
             self._slide.cancel()
         start_y = self.REST_Y
         end_y = self.HIDDEN_Y
-        base = COLORS["surface_hover"]
-        text = COLORS["text"]
 
         def frame(t: float) -> None:
             self._place(lerp(start_y, end_y, t))
-            self._label.configure(text_color=mix(text, base, t))
 
         def done() -> None:
             try:
@@ -638,7 +631,7 @@ class ThemeStudio(ctk.CTkFrame):
         self._on_dismiss = on_dismiss
         self._visible = False
         self._slide_tween: Optional[Tween] = None
-        self._cards: Dict[str, ctk.CTkFrame] = {}
+        self._cards: Dict[str, Tuple[ctk.CTkFrame, ctk.CTkFrame, ctk.CTkLabel]] = {}
 
         self.grid_columnconfigure(0, weight=1)
 
@@ -661,10 +654,11 @@ class ThemeStudio(ctk.CTkFrame):
         )
         self._close_btn.grid(row=0, column=1, sticky="e")
 
-        # Theme swatch grid (2 columns)
+        # Theme swatch grid (2 columns) — built once and updated in place
         self._grid = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
         self._grid.grid(row=1, column=0, sticky="ew", padx=9, pady=(0, 8))
         self._grid.grid_columnconfigure((0, 1), weight=1, uniform="tcol")
+        self._build_theme_cards()
 
         # Opacity control
         self._op_row = ctk.CTkFrame(self, fg_color=COLORS["surface"], corner_radius=8)
@@ -769,6 +763,43 @@ class ThemeStudio(ctk.CTkFrame):
     def is_open(self) -> bool:
         return self._visible
 
+    def _build_theme_cards(self) -> None:
+        for idx, tkey in enumerate(theme_keys()):
+            bg_c, card_c, acc_c = theme_preview(tkey)
+            card = ctk.CTkFrame(
+                self._grid,
+                fg_color=COLORS["surface"],
+                border_color=COLORS["border"],
+                border_width=1,
+                corner_radius=9,
+                height=34,
+                cursor="hand2",
+            )
+            card.grid(row=idx // 2, column=idx % 2, sticky="ew", padx=3, pady=3)
+            card.grid_propagate(False)
+            card.grid_columnconfigure(3, weight=1)
+
+            sw_bg = ctk.CTkFrame(card, fg_color=bg_c, width=9, height=16, corner_radius=3,
+                                 border_width=1, border_color=COLORS["border"])
+            sw_bg.grid(row=0, column=0, padx=(7, 2), pady=9)
+            sw_card = ctk.CTkFrame(card, fg_color=card_c, width=9, height=16, corner_radius=3)
+            sw_card.grid(row=0, column=1, padx=(0, 2), pady=9)
+            sw_acc = ctk.CTkFrame(card, fg_color=acc_c, width=9, height=16, corner_radius=3)
+            sw_acc.grid(row=0, column=2, padx=(0, 6), pady=9)
+
+            lbl = ctk.CTkLabel(
+                card,
+                text=theme_label(tkey),
+                anchor="w",
+                text_color=COLORS["text_muted"],
+                font=ctk.CTkFont(family=FONT_FAMILY, size=11),
+            )
+            lbl.grid(row=0, column=3, sticky="ew", padx=(0, 5))
+
+            for w in (card, sw_bg, sw_card, sw_acc, lbl):
+                w.bind("<Button-1>", lambda _e, k=tkey: self._pick_theme(k))
+            self._cards[tkey] = (card, sw_bg, lbl)
+
     def show(self) -> None:
         if self._slide_tween is not None:
             self._slide_tween.cancel()
@@ -783,7 +814,7 @@ class ThemeStudio(ctk.CTkFrame):
             except tk.TclError:
                 pass
 
-        self._slide_tween = Tween(self, 210, frame, ease=ease_out_back)
+        self._slide_tween = Tween(self, 180, frame, ease=ease_out_quart)
 
     def hide(self) -> None:
         if not self._visible:
@@ -868,52 +899,25 @@ class ThemeStudio(ctk.CTkFrame):
                 text_color=COLORS["accent"] if on else COLORS["text_muted"],
             )
 
-        for child in self._grid.winfo_children():
-            child.destroy()
-        self._cards.clear()
-
-        for idx, tkey in enumerate(theme_keys()):
-            bg_c, card_c, acc_c = theme_preview(tkey)
+        for tkey, (card, sw_bg, lbl) in self._cards.items():
             is_act = tkey == active_theme
-            card = ctk.CTkFrame(
-                self._grid,
+            card.configure(
                 fg_color=COLORS["surface"],
                 border_color=COLORS["accent"] if is_act else COLORS["border"],
                 border_width=2 if is_act else 1,
-                corner_radius=9,
-                height=34,
-                cursor="hand2",
             )
-            card.grid(row=idx // 2, column=idx % 2, sticky="ew", padx=3, pady=3)
-            card.grid_propagate(False)
-            card.grid_columnconfigure(3, weight=1)
-
-            sw_bg = ctk.CTkFrame(card, fg_color=bg_c, width=9, height=16, corner_radius=3,
-                                 border_width=1, border_color=COLORS["border"])
-            sw_bg.grid(row=0, column=0, padx=(7, 2), pady=9)
-            sw_card = ctk.CTkFrame(card, fg_color=card_c, width=9, height=16, corner_radius=3)
-            sw_card.grid(row=0, column=1, padx=(0, 2), pady=9)
-            sw_acc = ctk.CTkFrame(card, fg_color=acc_c, width=9, height=16, corner_radius=3)
-            sw_acc.grid(row=0, column=2, padx=(0, 6), pady=9)
-
-            lbl = ctk.CTkLabel(
-                card,
-                text=theme_label(tkey),
-                anchor="w",
+            sw_bg.configure(border_color=COLORS["border"])
+            lbl.configure(
                 text_color=COLORS["text"] if is_act else COLORS["text_muted"],
                 font=ctk.CTkFont(
                     family=FONT_FAMILY, size=11, weight="bold" if is_act else "normal"
                 ),
             )
-            lbl.grid(row=0, column=3, sticky="ew", padx=(0, 5))
-
-            for w in (card, sw_bg, sw_card, sw_acc, lbl):
-                w.bind("<Button-1>", lambda _e, k=tkey: self._pick_theme(k))
-            self._cards[tkey] = card
 
     def _pick_theme(self, key: str) -> None:
         self._on_select_theme(key)
-        self.refresh()
+        if self._visible:
+            self.refresh()
 
 
 # ----------------------------------------------------------------- SearchBar
@@ -1116,7 +1120,7 @@ class CommandPalette(ctk.CTkFrame):
             except tk.TclError:
                 pass
 
-        self._slide_tween = Tween(self, 210, frame, ease=ease_out_back)
+        self._slide_tween = Tween(self, 180, frame, ease=ease_out_quart)
 
     def hide(self) -> None:
         if not self._visible:

@@ -7,12 +7,14 @@ lag and be unit-tested without a Tk root.
 from __future__ import annotations
 
 import re
+import time
 import tkinter as tk
 import webbrowser
 from typing import List, Optional, Tuple
 
 import customtkinter as ctk
 
+from .anim import ease_out_quart, mix
 from .config import COLORS, FONT_FAMILY, FONT_MONO
 
 Span = Tuple[str, int, int, int]  # (tag_name, line_no_1based, col_start, col_end)
@@ -184,7 +186,9 @@ def toggle_line_checkbox(line: str) -> str:
 
 
 class MarkdownEditorHelper:
-    """Applies live Markdown tag styling and keyboard conveniences to a ``tk.Text``."""
+    """Applies live Markdown tag styling, typing ink glow, and smart editor shortcuts."""
+
+    INK_MS = 260.0
 
     def __init__(self, textbox: ctk.CTkTextbox) -> None:
         self._ctk_box = textbox
@@ -192,8 +196,13 @@ class MarkdownEditorHelper:
         self._font_size = 13
         self._mono_mode = False
         self._enabled = True
-        self._ctrl_held = False
+        self._ink_enabled = True
+        self._ink_seq = 0
+        self._ink_spans: List[Tuple[str, float]] = []
+        self._ink_job: Optional[str] = None
+        self._pre_insert: Optional[str] = None
         self._setup_link_bindings()
+        self._setup_ink_bindings()
 
     def _setup_link_bindings(self) -> None:
         if self._text is None:
@@ -201,6 +210,112 @@ class MarkdownEditorHelper:
         self._text.tag_bind("md_link", "<Button-1>", self._on_link_click)
         self._text.tag_bind("md_link", "<Enter>", self._on_link_enter)
         self._text.tag_bind("md_link", "<Leave>", self._on_link_leave)
+
+    def _setup_ink_bindings(self) -> None:
+        if self._text is None:
+            return
+        self._text.bind("<KeyPress>", self._on_key_press, add="+")
+
+    def set_ink_enabled(self, enabled: bool) -> None:
+        self._ink_enabled = bool(enabled)
+        if not self._ink_enabled:
+            self.clear_ink()
+
+    def clear_ink(self) -> None:
+        if self._ink_job is not None and self._text is not None:
+            try:
+                self._text.after_cancel(self._ink_job)
+            except Exception:
+                pass
+        self._ink_job = None
+        if self._text is not None:
+            for tag, _t0 in self._ink_spans:
+                try:
+                    self._text.tag_delete(tag)
+                except tk.TclError:
+                    pass
+        self._ink_spans.clear()
+
+    def _on_key_press(self, event: tk.Event) -> None:
+        if not self._ink_enabled or self._text is None:
+            return
+        # Ignore modifier-only keys, navigation, deletion, or Ctrl/Alt shortcuts
+        if event.state & (0x0004 | 0x0008 | 0x20000):
+            return
+        if not event.char or ord(event.char) < 32:
+            return
+        try:
+            pre = self._text.index("insert")
+            self._text.after(1, lambda p=pre: self._capture_typed(p))
+        except tk.TclError:
+            pass
+
+    def _capture_typed(self, pre_idx: str) -> None:
+        if self._text is None or not self._ink_enabled:
+            return
+        try:
+            cur = self._text.index("insert")
+            if not self._text.compare(cur, ">", pre_idx):
+                return
+            inserted = self._text.get(pre_idx, cur)
+            if not inserted or len(inserted) > 40 or not inserted.strip():
+                return
+            self._ink_seq += 1
+            tag = f"ink_{self._ink_seq}"
+            card_bg = COLORS.get("surface_card", COLORS["bg"])
+            start_col = mix(card_bg, COLORS["accent"], 0.45)
+            self._text.tag_add(tag, pre_idx, cur)
+            self._text.tag_configure(tag, foreground=start_col)
+            self._text.tag_raise(tag)
+            self._ink_spans.append((tag, time.perf_counter()))
+            if self._ink_job is None:
+                self._ink_job = self._text.after(16, self._tick_ink)
+        except tk.TclError:
+            pass
+
+    def _tick_ink(self) -> None:
+        self._ink_job = None
+        if self._text is None:
+            self._ink_spans.clear()
+            return
+        try:
+            if not self._text.winfo_exists():
+                self._ink_spans.clear()
+                return
+        except tk.TclError:
+            self._ink_spans.clear()
+            return
+
+        now = time.perf_counter()
+        card_bg = COLORS.get("surface_card", COLORS["bg"])
+        bloom_start = mix(card_bg, COLORS["accent"], 0.45)
+        accent = COLORS["accent"]
+        text_col = COLORS["text"]
+
+        remaining: List[Tuple[str, float]] = []
+        for tag, t0 in self._ink_spans:
+            elapsed_ms = (now - t0) * 1000.0
+            raw = min(1.0, max(0.0, elapsed_ms / self.INK_MS))
+            p = ease_out_quart(raw)
+            if raw >= 1.0:
+                try:
+                    self._text.tag_delete(tag)
+                except tk.TclError:
+                    pass
+                continue
+            if p < 0.35:
+                col = mix(bloom_start, accent, p / 0.35)
+            else:
+                col = mix(accent, text_col, (p - 0.35) / 0.65)
+            try:
+                self._text.tag_configure(tag, foreground=col)
+                remaining.append((tag, t0))
+            except tk.TclError:
+                pass
+
+        self._ink_spans = remaining
+        if self._ink_spans:
+            self._ink_job = self._text.after(16, self._tick_ink)
 
     def configure_style(self, font_size: int, mono_mode: bool, enabled: bool) -> None:
         self._font_size = font_size
