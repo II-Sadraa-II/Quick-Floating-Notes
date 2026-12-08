@@ -1,5 +1,7 @@
 # Quick Floating Notes
 
+[فارسی (Persian README)](README-FA.md)
+
 A frameless, always-on-top scratchpad for Windows: one sleek dark window with multi-page
 Markdown notes, a priority checklist, a `Ctrl+K` command palette, and live accent themes.
 Nothing to save: every change is written atomically to disk 500 ms after you stop typing.
