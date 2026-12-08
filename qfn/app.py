@@ -425,37 +425,37 @@ class QuickNotesApp(ctk.CTk):
 
         self._update_placeholder()
 
-        footer = self._make_footer(view)
-        footer.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 11))
+        self._notes_footer = self._make_footer(view)
+        self._notes_footer.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 11))
 
-        status_wrap = ctk.CTkFrame(footer, fg_color=COLORS["bg"], corner_radius=0)
-        status_wrap.grid(row=0, column=0, sticky="w")
+        self._status_wrap = ctk.CTkFrame(self._notes_footer, fg_color=COLORS["bg"], corner_radius=0)
+        self._status_wrap.grid(row=0, column=0, sticky="w")
 
         self._status_dot = ctk.CTkLabel(
-            status_wrap, text="●", text_color=COLORS["success"],
+            self._status_wrap, text="●", text_color=COLORS["success"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=9),
         )
         self._status_dot.pack(side="left", padx=(0, 5))
 
         self._notes_status = ctk.CTkLabel(
-            status_wrap, text="", anchor="w",
+            self._status_wrap, text="", anchor="w",
             text_color=COLORS["text_faint"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=11),
         )
         self._notes_status.pack(side="left")
 
-        self._opacity_pill_notes = self._make_opacity_pill(footer)
+        self._opacity_pill_notes = self._make_opacity_pill(self._notes_footer)
         self._opacity_pill_notes.grid(row=0, column=1, padx=(0, 4))
 
         self._search_btn_notes = IconButton(
-            footer, "search", self.open_search, size=24, bg=COLORS["bg"],
+            self._notes_footer, "search", self.open_search, size=24, bg=COLORS["bg"],
             tooltip="Find in note (Ctrl+F)",
         )
         self._search_btn_notes.grid(row=0, column=2, padx=(0, 4))
 
-        self._copy_button = self._make_footer_button(footer, "Copy", self.copy_current)
+        self._copy_button = self._make_footer_button(self._notes_footer, "Copy", self.copy_current)
         self._copy_button.grid(row=0, column=3, padx=(0, 5))
-        self._clear_button = ConfirmButton(footer, "Clear", self.clear_notes, width=52)
+        self._clear_button = ConfirmButton(self._notes_footer, "Clear", self.clear_notes, width=52)
         self._clear_button.grid(row=0, column=4)
 
         self._rebuild_note_chips()
@@ -468,13 +468,13 @@ class QuickNotesApp(ctk.CTk):
         view.grid_rowconfigure(2, weight=1)
         view.grid_columnconfigure(0, weight=1)
 
-        entry_row = ctk.CTkFrame(view, fg_color=COLORS["bg"], corner_radius=0)
-        entry_row.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 6))
-        entry_row.grid_columnconfigure(0, weight=1)
+        self._tasks_entry_row = ctk.CTkFrame(view, fg_color=COLORS["bg"], corner_radius=0)
+        self._tasks_entry_row.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 6))
+        self._tasks_entry_row.grid_columnconfigure(0, weight=1)
 
         card_bg = COLORS.get("surface_card", COLORS["bg"])
         self._task_entry = ctk.CTkEntry(
-            entry_row,
+            self._tasks_entry_row,
             placeholder_text="Add a task…  ('! ' for priority)",
             fg_color=card_bg,
             border_color=COLORS["border"],
@@ -489,7 +489,7 @@ class QuickNotesApp(ctk.CTk):
         self._task_entry.bind("<Return>", self._on_task_add)
 
         self._task_add_btn = IconButton(
-            entry_row, "plus", self._on_task_add, size=28, bg=COLORS["bg"], tooltip="Add task"
+            self._tasks_entry_row, "plus", self._on_task_add, size=28, bg=COLORS["bg"], tooltip="Add task"
         )
         self._task_add_btn.grid(row=0, column=1)
 
@@ -513,29 +513,29 @@ class QuickNotesApp(ctk.CTk):
             btn.pack(side="left", padx=(0, 4))
             self._filter_buttons[fkey] = btn
 
-        footer = self._make_footer(view)
-        footer.grid(row=3, column=0, sticky="ew", padx=14, pady=(6, 11))
+        self._tasks_footer = self._make_footer(view)
+        self._tasks_footer.grid(row=3, column=0, sticky="ew", padx=14, pady=(6, 11))
 
         self._task_status = ctk.CTkLabel(
-            footer, text="", anchor="w",
+            self._tasks_footer, text="", anchor="w",
             text_color=COLORS["text_faint"],
             font=ctk.CTkFont(family=FONT_FAMILY, size=11),
         )
         self._task_status.grid(row=0, column=0, sticky="w")
 
-        self._opacity_pill_tasks = self._make_opacity_pill(footer)
+        self._opacity_pill_tasks = self._make_opacity_pill(self._tasks_footer)
         self._opacity_pill_tasks.grid(row=0, column=1, padx=(0, 4))
 
         self._search_btn_tasks = IconButton(
-            footer, "search", self.open_search, size=24, bg=COLORS["bg"],
+            self._tasks_footer, "search", self.open_search, size=24, bg=COLORS["bg"],
             tooltip="Filter tasks (Ctrl+F)",
         )
         self._search_btn_tasks.grid(row=0, column=2, padx=(0, 4))
 
-        self._task_copy_button = self._make_footer_button(footer, "Copy", self.copy_current)
+        self._task_copy_button = self._make_footer_button(self._tasks_footer, "Copy", self.copy_current)
         self._task_copy_button.grid(row=0, column=3, padx=(0, 5))
         self._clear_done_button = ConfirmButton(
-            footer, "Clear done", self.clear_completed, width=72
+            self._tasks_footer, "Clear done", self.clear_completed, width=72
         )
         self._clear_done_button.grid(row=0, column=4)
 
@@ -1299,6 +1299,8 @@ class QuickNotesApp(ctk.CTk):
             self._header, self._controls, self._body,
             self._notes_view, self._tasks_view, self._note_bar,
             self._note_chips_frame, self._filter_bar,
+            self._notes_footer, self._status_wrap,
+            self._tasks_entry_row, self._tasks_footer,
         ):
             frame.configure(fg_color=COLORS["bg"])
 
@@ -1341,15 +1343,21 @@ class QuickNotesApp(ctk.CTk):
         self._refresh_filter_buttons()
 
         for pill in (self._opacity_pill_notes, self._opacity_pill_tasks):
-            pill.configure(hover_color=COLORS["surface"], text_color=COLORS["text_faint"])
+            pill.configure(
+                bg_color=COLORS["bg"],
+                hover_color=COLORS["surface"],
+                text_color=COLORS["text_faint"],
+            )
         for btn in (self._copy_button, self._task_copy_button):
             btn.configure(
+                bg_color=COLORS["bg"],
                 fg_color=COLORS["surface"],
                 hover_color=COLORS["surface_hover"],
                 text_color=COLORS["text_muted"],
             )
         self._clear_button.refresh_theme()
         self._clear_done_button.refresh_theme()
+        self._task_status.configure(text_color=COLORS["text_faint"])
 
         self._search_bar.refresh_theme()
         self._palette.refresh_theme()

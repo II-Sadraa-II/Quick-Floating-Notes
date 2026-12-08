@@ -392,7 +392,8 @@ class SegmentedTabs(tk.Canvas):
         # Sliding pill
         px1 = pad + self._pos * seg_w
         px2 = px1 + seg_w
-        pill_col = mix(COLORS["surface_hover"], COLORS["accent_soft"], 0.38)
+        pill_base = COLORS.get("surface_card", COLORS["surface_hover"])
+        pill_col = mix(pill_base, COLORS["accent_soft"], 0.35)
         draw.rounded_rectangle(
             (px1, pad, px2, hi_h - pad),
             radius=7 * s,
@@ -476,12 +477,14 @@ class ConfirmButton(ctk.CTkButton):
     def refresh_theme(self) -> None:
         if self._armed:
             self.configure(
+                bg_color=COLORS["bg"],
                 fg_color=COLORS["danger"],
                 hover_color=COLORS["danger_hover"],
                 text_color="#FFFFFF",
             )
         else:
             self.configure(
+                bg_color=COLORS["bg"],
                 fg_color=COLORS["surface"],
                 hover_color=COLORS["surface_hover"],
                 text_color=COLORS["text_muted"],
@@ -508,7 +511,7 @@ class ConfirmButton(ctk.CTkButton):
                 pass
             self._reset_job = None
         self._armed = False
-        self.configure(text=self._idle_text, fg_color=COLORS["surface"],
+        self.configure(text=self._idle_text, bg_color=COLORS["bg"], fg_color=COLORS["surface"],
                        hover_color=COLORS["surface_hover"], text_color=COLORS["text_muted"])
 
 
