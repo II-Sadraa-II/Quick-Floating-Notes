@@ -1,0 +1,9 @@
+# UI toolkit: frameless dark window, rounded widgets, hover states
+customtkinter>=5.2.2
+
+# System tray icon (with Pillow, which draws the icon at runtime)
+pystray>=0.19.5
+Pillow>=10.0.0
+
+# Global Ctrl+Shift+N hotkey
+keyboard>=0.13.5
