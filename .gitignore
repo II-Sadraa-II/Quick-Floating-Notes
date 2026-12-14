@@ -3,3 +3,7 @@ __pycache__/
 *.tmp
 .env
 notes_data.damaged-*.json
+
+dist/
+build/
+*.spec
